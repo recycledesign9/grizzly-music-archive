@@ -81,14 +81,15 @@ $isHero = empty($didSearch);
 <?php endif; ?>
 
 <!-- Form di ricerca: un solo campo, sempre visibile, che cerca tra
-     artisti, album e tracce (suggerimenti di search-suggest.js). I
+     artisti, album e tracce (suggerimenti di search-suggest.js; le
+     tracce nei suggerimenti solo qui, con data-suggest-tracks). I
      filtri per formato, genere, etichetta e anno stanno nell'Archivio.
      Submit GET classico, quindi compatibile con la navigazione SPA. -->
 <form method="get" action="<?= BASE_URL ?>/index.php" role="search"
   class="grz-filterbar grz-filterbar--solo<?= $isHero ? ' grz-filterbar--hero' : '' ?>">
   <input type="hidden" name="route" value="search/index">
 
-  <div class="grz-filterbar__search" data-suggest>
+  <div class="grz-filterbar__search" data-suggest data-suggest-tracks>
     <i class="bi bi-search grz-filterbar__icon" aria-hidden="true"></i>
     <!-- Niente minlength: la validazione nativa del browser
          bloccherebbe il submit con il suo tooltip, impedendo al

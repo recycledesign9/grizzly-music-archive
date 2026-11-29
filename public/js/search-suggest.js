@@ -8,6 +8,10 @@
        <input type="search" name="q" data-suggest-input>
      </div>
 
+   Di base i suggerimenti sono artisti e album. Le tracce compaiono
+   solo se il contenitore lo chiede con data-suggest-tracks (pagina
+   Cerca): il campo dell'Archivio filtra dischi, quindi non le mostra.
+
    Tutti i listener sono delegati sul documento: la navigazione SPA
    di app.js sostituisce il contenuto di <main>, quindi non c'è nulla
    da riagganciare dopo un cambio pagina. Il pannello viene creato al
@@ -258,7 +262,12 @@
       var controller = ('AbortController' in window) ? new AbortController() : null;
       state.controller = controller;
 
-      fetch(BASE + '/index.php?route=search/suggest&q=' + encodeURIComponent(term), {
+      var host = hostOf(input);
+      var withTracks = !!(host && host.hasAttribute('data-suggest-tracks'));
+      var url = BASE + '/index.php?route=search/suggest&q=' + encodeURIComponent(term)
+        + (withTracks ? '&tracks=1' : '');
+
+      fetch(url, {
         headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
         signal: controller ? controller.signal : undefined
       })

@@ -140,10 +140,13 @@ class SearchController {
     }
 
     /**
-     * GET search/suggest?q=...
+     * GET search/suggest?q=...[&tracks=1]
      *
-     * Suggerimenti mentre si scrive, in JSON: pochi artisti, album e tracce,
-     * ordinati con lo stesso ranking della pagina dei risultati. Chi scrive
+     * Suggerimenti mentre si scrive, in JSON: pochi artisti e album, più le
+     * tracce solo se richieste con tracks=1. Le tracce servono alla pagina
+     * Cerca; il campo dell'Archivio filtra dischi e non le chiede, così la
+     * query sulle tracce non viene eseguita.
+     * Ordine con lo stesso ranking della pagina dei risultati. Chi scrive
      * non ha ancora finito la parola, quindi qui i termini corti valgono
      * sempre come prefisso ("pin" -> Pink Floyd).
      */
@@ -163,6 +166,7 @@ class SearchController {
         header('Cache-Control: no-store');
 
         $q = trim((string)($_GET['q'] ?? ''));
+        $withTracks = ($_GET['tracks'] ?? '') === '1';
         $payload = ['ok' => true, 'q' => $q, 'artists' => [], 'albums' => [], 'tracks' => []];
 
         try {
@@ -180,7 +184,9 @@ class SearchController {
 
                 $artists = $this->searchArtists($normalizedQuery, $queryTokens);
                 $albums  = $this->searchAlbums($noFilters, true, $normalizedQuery, $queryTokens);
-                $tracks  = $this->searchTracks($normalizedQuery, $queryTokens);
+                $tracks  = $withTracks
+                    ? $this->searchTracks($normalizedQuery, $queryTokens)
+                    : [];
 
                 $this->standalonePrefixLength = self::MIN_STANDALONE_PREFIX_LENGTH;
 
