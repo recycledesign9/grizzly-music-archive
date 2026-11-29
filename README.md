@@ -202,37 +202,46 @@ docker compose exec -T worker php -v
 docker compose exec -T app php -i | grep session.upload_progress.enabled
 ```
 
-Expected result: **PHP 8.3.36** in both `app` and `worker`, with `session.upload_progress.enabled => Off => Off`. Verify dashboard, album details, MP3/FLAC playback and scanner settings. The SQL schema upgrade to Grizzly v0.6.2 is a **separate step** described below: do not apply the upgrade migration on a newly initialized database.
+Expected result: **PHP 8.3.36** in both `app` and `worker`, with `session.upload_progress.enabled => Off => Off`. Verify dashboard, album details, MP3/FLAC playback and scanner settings. Database schema changes, when required by a release, are a **separate step** described below: do not apply upgrade migrations on a newly initialized database.
 
 A pinned image tag will not automatically receive future PHP security fixes. Follow [supported PHP versions](https://www.php.net/supported-versions.php) and validate new patched images before updating the published Dockerfile.
 
 ---
 
-## ⬆️ Upgrading to v0.6.3
+## ⬆️ Upgrading an existing installation
 
-**Already running v0.6.2?** Version 0.6.3 introduces no new database migration. Back up your archive, pull the release, rebuild the shared PHP image and recreate only `app` and `worker`, preserving the existing database image and volumes. If upgrading from an earlier version, follow the cumulative v0.6.2 migration procedure below.
+Always read the release notes for the version you are installing. Some releases only require an application rebuild; others also include a database migration.
 
-### Cumulative migration for installations older than v0.6.2
-
-**Back up your database before upgrading.** Existing installations update to v0.6.2 with a single cumulative migration, without running earlier migration files separately. Upgrades from v0.4.0 and later are supported.
+**Back up your database before every upgrade.** Preserve the existing MySQL major version and Docker volumes unless the release notes explicitly require a database-engine upgrade.
 
 ```bash
 # Keep MySQL running, but stop the application and scanner during the upgrade.
 docker compose stop app worker
+
 git pull
-# Confirm your effective MySQL image remains compatible with the current database volume.
+
+# Confirm the effective database image before touching the database.
 docker compose config | grep -E "image: (mysql:|grizzly-music-archive:)"
 
-docker compose exec -T db sh -c \
-  'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"' \
-  < docker/db/migrations/grizzly_0.6.2_migration.sql
+# If the release notes require a database migration, list the available files:
+ls -1 docker/db/migrations/
+
+# Then run the migration file specified by the release notes, for example:
+# docker compose exec -T db sh -c \
+#   'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"' \
+#   < docker/db/migrations/grizzly_X.Y.Z_migration.sql
 
 docker compose build --pull app
 docker compose up -d --no-deps app worker
 docker compose ps
 ```
 
-The migration adds only what is missing and can be run again safely. Fresh installations already include the latest schema and do not require migrations. If the database image shown by `docker compose config` changed major version, preserve the previously deployed database image in a local override before proceeding. The commands above intentionally avoid recreating the database service.
+Fresh installations already load the current schema from `docker/db/01_schema.sql` and do not need upgrade migrations.
+
+Cumulative migration files are intended for existing installations and add only schema changes that are missing. Follow the release notes for the target version to know whether a migration is required and which file to run. The commands above intentionally leave the database container and its volumes untouched.
+
+If `docker compose config` shows a different MySQL major version from the one already in use, keep the previously deployed database image through a local override and plan the database-engine upgrade separately.
+
 
 ---
 
@@ -315,7 +324,7 @@ grizzly-music-archive/
 │   └── db/
 │       ├── 01_schema.sql        < Current database structure for fresh installs
 │       ├── 02_seed.sql          < Demo data
-│       └── migrations/          < grizzly_0.6.2_migration.sql (cumulative upgrade)
+│       └── migrations/          < Cumulative database upgrade migrations
 ├── app/
 │   ├── controllers/             < Album, Artist, Playlist, Mix, Settings, Media…
 │   ├── models/                  < Album, Artist, Track…
