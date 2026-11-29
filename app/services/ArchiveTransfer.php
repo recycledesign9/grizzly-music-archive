@@ -19,8 +19,9 @@
  *   poi SOSTITUISCE i dati (azzera e reinserisce) in transazione,
  *   infine ripristina le immagini.
  *
- * NON include l'audio (gestito a parte). NON include il percorso
- * audio nelle settings (specifico per server).
+ * NON include l'audio (gestito a parte).
+ * NON include la cronologia di ascolto, che è locale all'installazione.
+ * NON include il percorso audio nelle settings (specifico per server).
  *
  * PERCORSI DELLA LIBRERIA EXTERNAL: i source_path vengono resi relativi
  * (@library/...) rispetto a media_scan_bound_root, cioè la cartella a cui
@@ -868,6 +869,13 @@ class ArchiveTransfer
         try {
             $this->db->exec('SET FOREIGN_KEY_CHECKS = 0');
             $this->db->beginTransaction();
+
+            // La cronologia di ascolto è locale e non viene trasferita.
+            // Va azzerata prima di sostituire le tracce per evitare riferimenti
+            // a track_id appartenenti all'archivio precedente.
+            if ($this->tableExists('listening_history')) {
+                $this->db->exec('DELETE FROM `listening_history`');
+            }
 
             foreach (self::TABLES as $table) {
                 // Tabella assente su questo DB (non ancora migrato):
