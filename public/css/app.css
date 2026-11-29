@@ -4533,6 +4533,14 @@ html[data-bs-theme="dark"] .qp-panel {
 .qp-history > summary:hover {
   color: var(--qp-text);
 }
+.qp-hist-tools {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 16px 6px;
+}
+.qp-hist-tools .qp-clear {
+  font-size: 0.6875rem;
+}
 .qp-list--history .qp-item {
   opacity: 0.6;
 }
@@ -4644,6 +4652,86 @@ html[data-bs-theme="dark"] .qp-panel {
   .qp-handle {
     opacity: 1;
   }
+}
+
+/* "Rimetti in coda" sulle righe dei già ascoltati: stessa forma e
+   comparsa della ✕, con l'hover in ambra (aggiunge, non toglie) */
+.qp-requeue {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--qp-muted);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.qp-item:hover .qp-requeue,
+.qp-item:focus-within .qp-requeue,
+.qp-requeue:focus-visible {
+  opacity: 1;
+}
+.qp-requeue:hover {
+  background: rgba(245, 180, 0, 0.15);
+  color: var(--grz-accent, #f5b400);
+}
+@media (hover: none) {
+  .qp-requeue {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .qp-requeue {
+    transition: none;
+  }
+}
+
+/* "Rimuovi tutto" nell'intestazione dei successivi e avviso con
+   "Annulla". Il modificatore --next vale solo per quell'intestazione:
+   quella dei già ascoltati (summary) resta com'è. */
+.qp-section-head--next {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.qp-clear {
+  padding: 2px 6px;
+  margin: -2px -6px -2px 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--qp-muted);
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+.qp-clear:hover {
+  background: rgba(248, 113, 113, 0.15);
+  color: #f87171;
+}
+.qp-undo {
+  padding: 4px 16px 10px;
+  font-size: 0.8125rem;
+  color: var(--qp-muted);
+}
+.qp-undo-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--grz-accent, #f5b400);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.qp-undo-btn:hover {
+  text-decoration: underline;
 }
 
 /* Pulsante "fissa" (visibile solo dove il pannello può agganciarsi) */

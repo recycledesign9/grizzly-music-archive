@@ -49,6 +49,15 @@ class MediaController
             case 'browse-dir':
                 $this->browseDir();
                 break;
+            case 'history':
+                $this->historyList();
+                break;
+            case 'history-add':
+                $this->historyAdd();
+                break;
+            case 'history-clear':
+                $this->historyClear();
+                break;
             default:
                 http_response_code(404);
                 exit;
@@ -437,6 +446,193 @@ class MediaController
 
         $result = MediaPathResolver::migrateAudioFiles($targetDir);
         echo json_encode($result);
+        exit;
+    }
+
+    // ----------------------------------------------------------
+    // Cronologia ascolti
+    // ----------------------------------------------------------
+    private const HISTORY_LIMIT = 100;
+
+    /** GET JSON: ultimi brani ascoltati, dal più recente. */
+    private function historyList(): void
+    {
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+
+        try {
+            $db = Database::getInstance();
+            $stmt = $db->query("
+                SELECT
+                    h.track_id,
+                    t.title,
+                    t.position,
+                    al.id AS album_id,
+                    al.cover_local,
+                    al.cover_url,
+                    ar.name AS artist_name,
+                    (
+                        SELECT af.filename
+                        FROM audio_files af
+                        WHERE af.track_id = t.id
+                        ORDER BY
+                            CASE WHEN LOWER(af.filename) LIKE '%.flac' THEN 0 ELSE 1 END,
+                            af.id DESC
+                        LIMIT 1
+                    ) AS audio_filename
+                FROM listening_history h
+                JOIN tracks  t  ON t.id = h.track_id
+                JOIN albums  al ON al.id = t.album_id
+                JOIN artists ar ON ar.id = al.artist_id
+                ORDER BY h.listened_at DESC, h.id DESC
+                LIMIT " . self::HISTORY_LIMIT . "
+            ");
+            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        } catch (PDOException $e) {
+            // Installazione non ancora migrata: il pannello continua a funzionare.
+            $this->jsonResponse(['ok' => true, 'available' => false, 'tracks' => []]);
+        }
+
+        $tracks = [];
+        foreach ($rows as $row) {
+            $filename = trim((string)($row['audio_filename'] ?? ''));
+            $tracks[] = [
+                'id'      => (int)$row['track_id'],
+                'title'   => (string)$row['title'],
+                'position'=> (int)$row['position'],
+                'src'     => $filename !== '' ? MediaPathResolver::getStreamUrl($filename) : null,
+                'cover'   => $this->historyCover($row['cover_local'] ?? null, $row['cover_url'] ?? null),
+                'artist'  => (string)$row['artist_name'],
+                'albumId' => (int)$row['album_id'],
+            ];
+        }
+
+        $this->jsonResponse(['ok' => true, 'available' => true, 'tracks' => $tracks]);
+    }
+
+    /** POST: registra una traccia come ascoltata e la riporta in cima. */
+    private function historyAdd(): void
+    {
+        $this->requireAjaxPost();
+
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+
+        $trackId = (int)($_POST['track_id'] ?? 0);
+        if ($trackId <= 0) {
+            $this->jsonResponse(['ok' => false, 'error' => 'Traccia mancante'], 400);
+        }
+
+        try {
+            $db = Database::getInstance();
+
+            $exists = $db->prepare('SELECT 1 FROM tracks WHERE id = :id LIMIT 1');
+            $exists->execute([':id' => $trackId]);
+            if (!$exists->fetchColumn()) {
+                $this->jsonResponse(['ok' => false, 'error' => 'Traccia non trovata'], 404);
+            }
+
+            $stmt = $db->prepare("
+                INSERT INTO listening_history (track_id, listened_at)
+                VALUES (:track_id, CURRENT_TIMESTAMP)
+                ON DUPLICATE KEY UPDATE listened_at = CURRENT_TIMESTAMP
+            ");
+            $stmt->execute([':track_id' => $trackId]);
+
+            // Mantiene soltanto i 100 ascolti più recenti.
+            $edge = $db->query("
+                SELECT id, listened_at
+                FROM listening_history
+                ORDER BY listened_at DESC, id DESC
+                LIMIT 1 OFFSET " . self::HISTORY_LIMIT . "
+            ")->fetch(PDO::FETCH_ASSOC);
+
+            if ($edge) {
+                $trim = $db->prepare("
+                    DELETE FROM listening_history
+                    WHERE listened_at < :ts
+                       OR (listened_at = :ts AND id <= :id)
+                ");
+                $trim->execute([
+                    ':ts' => $edge['listened_at'],
+                    ':id' => (int)$edge['id'],
+                ]);
+            }
+        } catch (PDOException $e) {
+            error_log('[history] ' . $e->getMessage());
+            $this->jsonResponse(['ok' => false, 'error' => 'Cronologia non disponibile'], 500);
+        }
+
+        $this->jsonResponse(['ok' => true]);
+    }
+
+    /** POST: cancella subito tutta la cronologia. */
+    private function historyClear(): void
+    {
+        $this->requireAjaxPost();
+
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+
+        try {
+            $db = Database::getInstance();
+            $db->exec('DELETE FROM listening_history');
+        } catch (PDOException $e) {
+            error_log('[history] ' . $e->getMessage());
+            $this->jsonResponse(['ok' => false, 'error' => 'Cronologia non disponibile'], 500);
+        }
+
+        $this->jsonResponse(['ok' => true]);
+    }
+
+    private function requireAjaxPost(): void
+    {
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+            $this->jsonResponse(['ok' => false, 'error' => 'Metodo non consentito'], 405);
+        }
+
+        if (($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') !== 'XMLHttpRequest') {
+            $this->jsonResponse(['ok' => false, 'error' => 'Richiesta non valida'], 403);
+        }
+    }
+
+    private function historyCover(?string $local, ?string $remote): string
+    {
+        $local = trim((string)$local);
+        if ($local !== '') {
+            if (preg_match('~^https?://~i', $local)) {
+                return $local;
+            }
+
+            $base = rtrim(BASE_URL, '/');
+            $normalized = str_replace('\\', '/', $local);
+
+            if (strpos($normalized, '/public/') === 0) {
+                return $base . $normalized;
+            }
+            if (strpos($normalized, 'public/') === 0) {
+                return $base . '/' . $normalized;
+            }
+
+            return $base . '/public/uploads/covers/' . rawurlencode(basename($normalized));
+        }
+
+        $remote = trim((string)$remote);
+        if ($remote !== '') {
+            return $remote;
+        }
+
+        return rtrim(BASE_URL, '/') . '/public/img/placeholder.png';
+    }
+
+    private function jsonResponse(array $data, int $status = 200): void
+    {
+        http_response_code($status);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode($data);
         exit;
     }
 

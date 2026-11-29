@@ -10,6 +10,8 @@
    - mostra la traccia in ascolto in testa, poi "Successivi" (riordinabili)
      e "Già ascoltati" (richiudibile, chiuso di default)
    - rimuove tracce successive (la traccia corrente non è rimovibile)
+   - rimette in fondo alla coda una traccia già ascoltata
+   - "Rimuovi tutto" toglie tutti i successivi, annullabile per pochi secondi
    - riordina via drag-and-drop (SortableJS, già inclusa nel progetto)
    - click su una riga riproducibile → salta a quella traccia
 
@@ -27,14 +29,28 @@
   let countEl = null;
   let nowEl = null;
   let nextHead = null;
+  let nextLabel = null;
+  let clearBtn = null;
   let nextEmpty = null;
+  let undoEl = null;
   let historyBox = null;
   let historyHead = null;
   let historyList = null;
+  let historyTools = null;
+  let historyClearBtn = null;
+  let history = [];
+  let historyLoading = false;
+  const HISTORY_LIMIT = 100;
   let sortable = null;
   let isPanelOpen = false;
   let isDragging = false;
   let snapshot = [];  // copia della playlist al momento dell'ultimo render
+
+  // "Rimuovi tutto" sui successivi: le tracce tolte restano qui per
+  // UNDO_MS, così l'avviso "Annulla" può rimetterle al loro posto.
+  // null = nessuna rimozione da annullare.
+  const UNDO_MS = 8000;
+  let undo = null;    // { tracks: [...], timer }
 
   // ── Coda fissata ────────────────────────────────────────────
   // Preferenza dell'utente, salvata in localStorage. Ha effetto solo
@@ -131,11 +147,18 @@
       '</div>',
       '<div class="qp-scroll">',
         '<div class="qp-now" id="qp-now"></div>',
-        '<div class="qp-section-head" id="qp-next-head"></div>',
+        '<div class="qp-section-head qp-section-head--next" id="qp-next-head">',
+          '<span id="qp-next-label"></span>',
+          '<button type="button" class="qp-clear" id="qp-clear" hidden title="Togli dalla coda tutte le tracce successive. La traccia in ascolto continua.">Rimuovi tutto</button>',
+        '</div>',
         '<ul class="qp-list" id="qp-list"></ul>',
         '<div class="qp-empty" id="qp-next-empty" hidden>Nessuna traccia dopo questa.</div>',
+        '<div class="qp-undo" id="qp-undo" role="status" hidden></div>',
         '<details class="qp-history" id="qp-history" hidden>',
           '<summary class="qp-section-head" id="qp-history-head"></summary>',
+          '<div class="qp-hist-tools" id="qp-hist-tools">',
+            '<button type="button" class="qp-clear" id="qp-history-clear">Cancella cronologia</button>',
+          '</div>',
           '<ul class="qp-list qp-list--history" id="qp-history-list"></ul>',
         '</details>',
       '</div>'
@@ -162,7 +185,8 @@
     return img;
   }
 
-  // Riga di coda (successivi o già ascoltati)
+  // Riga di coda (successivi o già ascoltati). Le righe dei già
+  // ascoltati riproducibili hanno anche "Rimetti in coda".
   function buildRow(t, i, sortableRow) {
     const li = document.createElement('li');
     li.className = 'qp-item' + (!t.src ? ' qp-unavailable' : '');
@@ -194,6 +218,22 @@
     }
     li.appendChild(meta);
 
+    // Già ascoltata: Player.enqueue() la sposta in fondo ai successivi
+    // senza interrompere l'ascolto, poi player:changed ridisegna il pannello.
+    if (!sortableRow && t.src && t.id) {
+      const rq = document.createElement('button');
+      rq.type = 'button';
+      rq.className = 'qp-requeue';
+      rq.title = 'Rimetti in coda';
+      rq.setAttribute('aria-label', 'Rimetti ' + (t.title || 'traccia') + ' in coda');
+      rq.innerHTML = '<i class="bi bi-plus-lg" aria-hidden="true"></i>';
+      rq.addEventListener('click', function (e) {
+        e.stopPropagation();
+        Player.enqueue(t);
+      });
+      li.appendChild(rq);
+    }
+
     const rm = document.createElement('button');
     rm.type = 'button';
     rm.className = 'qp-remove';
@@ -213,7 +253,7 @@
       li.setAttribute('aria-label', 'Riproduci ' + (t.title || 'traccia'));
       const go = function () { Player.playTrack(t.id); };
       li.addEventListener('click', function (e) {
-        if (e.target.closest('.qp-handle') || e.target.closest('.qp-remove')) return;
+        if (e.target.closest('.qp-handle') || e.target.closest('.qp-remove') || e.target.closest('.qp-requeue')) return;
         go();
       });
       li.addEventListener('keydown', function (e) {
@@ -222,6 +262,136 @@
       });
     }
     return li;
+  }
+
+  function buildHistoryRow(t) {
+    const li = document.createElement('li');
+    li.className = 'qp-item' + (!t.src ? ' qp-unavailable' : '');
+    if (t.id) li.dataset.trackId = t.id;
+    if (!t.src) li.title = 'File audio non disponibile';
+
+    li.appendChild(coverImg(t.cover, 'qp-cover'));
+
+    const meta = document.createElement('span');
+    meta.className = 'qp-meta';
+    const title = document.createElement('span');
+    title.className = 'qp-item-title';
+    title.textContent = t.title || '—';
+    meta.appendChild(title);
+    if (t.artist) {
+      const artist = document.createElement('span');
+      artist.className = 'qp-item-artist';
+      artist.textContent = t.artist;
+      meta.appendChild(artist);
+    }
+    li.appendChild(meta);
+
+    if (t.src && t.id) {
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'qp-requeue';
+      add.title = 'Aggiungi in fondo alla coda';
+      add.setAttribute('aria-label', 'Aggiungi ' + (t.title || 'traccia') + ' in fondo alla coda');
+      add.innerHTML = '<i class="bi bi-plus-lg" aria-hidden="true"></i>';
+      add.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        Player.enqueue(Object.assign({}, t));
+      });
+      li.appendChild(add);
+
+      const playOrQueue = function () {
+        const list = Player.getPlaylist();
+        const exists = list.some(function (item) { return item && item.id === t.id; });
+        if (exists) {
+          Player.playTrack(t.id);
+        } else {
+          Player.enqueue(Object.assign({}, t));
+        }
+      };
+
+      li.tabIndex = 0;
+      li.setAttribute('role', 'button');
+      li.setAttribute('aria-label', 'Riproduci o accoda ' + (t.title || 'traccia'));
+      li.addEventListener('click', function (e) {
+        if (e.target.closest('.qp-requeue')) return;
+        e.stopPropagation();
+        playOrQueue();
+      });
+      li.addEventListener('keydown', function (e) {
+        if (e.target !== li) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          playOrQueue();
+        }
+      });
+    }
+
+    return li;
+  }
+
+  function renderHistory(currentId) {
+    historyList.innerHTML = '';
+    let count = 0;
+    history.forEach(function (item) {
+      if (!item || (currentId && item.id === currentId)) return;
+      historyList.appendChild(buildHistoryRow(item));
+      count++;
+    });
+
+    historyHead.textContent = 'Già ascoltati · ' + count;
+    historyBox.hidden = count === 0;
+    historyTools.hidden = count === 0;
+  }
+
+  function loadHistory() {
+    if (historyLoading || typeof BASE_URL === 'undefined') return;
+    historyLoading = true;
+
+    fetch(BASE_URL + '/index.php?route=media/history', {
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      cache: 'no-store'
+    })
+      .then(function (response) { return response.ok ? response.json() : null; })
+      .then(function (data) {
+        if (!data || !Array.isArray(data.tracks)) return;
+        history = data.tracks.slice(0, HISTORY_LIMIT);
+        if (isPanelOpen) render();
+      })
+      .catch(function () {
+        // La coda continua a funzionare anche se la cronologia non è disponibile.
+      })
+      .then(function () {
+        historyLoading = false;
+      });
+  }
+
+  function clearHistory() {
+    fetch(BASE_URL + '/index.php?route=media/history-clear', {
+      method: 'POST',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    })
+      .then(function (response) { return response.ok ? response.json() : null; })
+      .then(function (data) {
+        if (!data || !data.ok) return;
+        history = [];
+        if (isPanelOpen) render();
+      })
+      .catch(function () {
+        // Se fallisce non alteriamo la lista locale: nessuna falsa cancellazione.
+      });
+  }
+
+  function onListened(e) {
+    const detail = e.detail || {};
+    const track = detail.track;
+    if (!track || !track.id) return;
+
+    history = [Object.assign({}, track)].concat(
+      history.filter(function (item) { return item && item.id !== track.id; })
+    ).slice(0, HISTORY_LIMIT);
+
+    if (isPanelOpen && !isDragging) render();
   }
 
   // ── Render ──────────────────────────────────────────────────
@@ -233,7 +403,9 @@
     const cur = Player.currentIndex();
 
     // Player resettato / coda vuota → chiudi il pannello
+    // (una rimozione ancora annullabile non ha più una coda in cui tornare)
     if (!snapshot.length) {
+      dropUndo();
       listEl.innerHTML = '';
       historyList.innerHTML = '';
       nowEl.innerHTML = '';
@@ -317,7 +489,6 @@
     // ── Successivi (riordinabili) e già ascoltati
     const start = cur >= 0 ? cur + 1 : 0;
     listEl.innerHTML = '';
-    historyList.innerHTML = '';
 
     let nextCount = 0;
     for (let i = start; i < snapshot.length; i++) {
@@ -325,17 +496,14 @@
       listEl.appendChild(buildRow(snapshot[i], i, true));
       nextCount++;
     }
-    nextHead.textContent = 'Successivi' + (nextCount ? ' · ' + nextCount : '');
-    nextEmpty.hidden = nextCount > 0;
+    nextLabel.textContent = 'Successivi' + (nextCount ? ' · ' + nextCount : '');
+    clearBtn.hidden = nextCount === 0;
+    // Dopo "Rimuovi tutto" l'avviso con "Annulla" prende il posto del
+    // messaggio di coda vuota finché la rimozione è annullabile.
+    nextEmpty.hidden = nextCount > 0 || !!undo;
+    undoEl.hidden = !undo;
 
-    let histCount = 0;
-    for (let i = 0; i < cur; i++) {
-      if (!snapshot[i]) continue;
-      historyList.appendChild(buildRow(snapshot[i], i, false));
-      histCount++;
-    }
-    historyBox.hidden = histCount === 0;
-    historyHead.textContent = 'Già ascoltati · ' + histCount;
+    renderHistory(t ? t.id : null);
 
     initSortable();
   }
@@ -348,6 +516,79 @@
     // setPlaylist preserva il cursore sulla traccia corrente (per id)
     // ed emette 'player:changed' → il pannello si ri-renderizza da solo.
     Player.setPlaylist(newList);
+  }
+
+  // ── Rimuovi tutti i successivi ──────────────────────────────
+  // Restano traccia in ascolto e già ascoltati: l'ascolto non si
+  // interrompe. A fine traccia, senza successivi, il player si chiude
+  // (con "Ripeti la coda" riparte dalla prima traccia).
+  function clearNext() {
+    const list = Player.getPlaylist();
+    const cur = Player.currentIndex();
+    if (cur < 0) return;
+    const removed = list.slice(cur + 1).filter(Boolean);
+    if (!removed.length) return;
+
+    dropUndo();
+    undo = { tracks: removed, timer: setTimeout(expireUndo, UNDO_MS) };
+
+    undoEl.innerHTML = '';
+    const text = document.createElement('span');
+    text.textContent = removed.length === 1
+      ? '1 traccia tolta dalla coda. '
+      : removed.length + ' tracce tolte dalla coda. ';
+    undoEl.appendChild(text);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'qp-undo-btn';
+    btn.textContent = 'Annulla';
+    btn.addEventListener('click', function (e) {
+      // Il ridisegno toglie il pulsante dal documento: senza stop, il
+      // gestore "clic fuori dal pannello" lo leggerebbe come esterno.
+      e.stopPropagation();
+      undoClear();
+    });
+    undoEl.appendChild(btn);
+
+    // setPlaylist mantiene il cursore sulla traccia corrente ed emette
+    // player:changed → il pannello si ridisegna da solo.
+    Player.setPlaylist(list.slice(0, cur + 1));
+  }
+
+  // Rimette le tracce tolte subito dopo quella in ascolto, nell'ordine
+  // in cui erano. Quelle tornate in coda nel frattempo (es. con il "+")
+  // non vengono duplicate; le tracce accodate dopo la rimozione restano
+  // in fondo.
+  function undoClear() {
+    if (!undo) return;
+    const tracks = undo.tracks;
+    dropUndo();
+
+    const list = Player.getPlaylist();
+    const cur = Player.currentIndex();
+    if (!list.length || cur < 0) { render(); return; }
+
+    const present = {};
+    list.forEach(function (t) { if (t && t.id) present[t.id] = true; });
+    const back = tracks.filter(function (t) { return !(t.id && present[t.id]); });
+    if (!back.length) { render(); return; }
+
+    Player.setPlaylist(list.slice(0, cur + 1).concat(back, list.slice(cur + 1)));
+  }
+
+  function dropUndo() {
+    if (!undo) return;
+    clearTimeout(undo.timer);
+    undo = null;
+    if (undoEl) {
+      undoEl.innerHTML = '';
+      undoEl.hidden = true;
+    }
+  }
+
+  function expireUndo() {
+    dropUndo();
+    if (isPanelOpen) render();
   }
 
   // ── Riordino drag-and-drop ──────────────────────────────────
@@ -387,6 +628,7 @@
     isPanelOpen = true;
     panel.classList.add('is-open');
     render();
+    loadHistory();
     const btn = document.getElementById('sp-queue');
     if (btn) btn.setAttribute('aria-expanded', 'true');
     applyDock();
@@ -411,13 +653,28 @@
     countEl = document.getElementById('qp-count');
     nowEl = document.getElementById('qp-now');
     nextHead = document.getElementById('qp-next-head');
+    nextLabel = document.getElementById('qp-next-label');
+    clearBtn = document.getElementById('qp-clear');
     nextEmpty = document.getElementById('qp-next-empty');
+    undoEl = document.getElementById('qp-undo');
     historyBox = document.getElementById('qp-history');
     historyHead = document.getElementById('qp-history-head');
     historyList = document.getElementById('qp-history-list');
+    historyTools = document.getElementById('qp-hist-tools');
+    historyClearBtn = document.getElementById('qp-history-clear');
 
     document.getElementById('qp-close').addEventListener('click', close);
     document.getElementById('qp-pin').addEventListener('click', togglePin);
+    clearBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      clearNext();
+    });
+    historyClearBtn.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      clearHistory();
+    });
+    document.addEventListener('player:listened', onListened);
 
     isPinned = readPinned();
     applyDock();

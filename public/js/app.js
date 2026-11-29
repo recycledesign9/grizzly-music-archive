@@ -91,14 +91,61 @@ const Player = (function () {
   let rulerTicks = [];        // [{ el, at }] tacche del righello dei minuti
   let prevRestarts = null;    // ultimo stato dell'etichetta di "precedente"
 
-  // Ascolto concluso: la coda è finita senza ripetizione e il player è
-  // rimasto caricato sull'ultima traccia, in pausa a 0:00 (endOfQueue).
-  // Distinto dalla pausa manuale, che ha lo stesso stato dell'audio:
-  // in questo caso le righe della tracklist tornano al numero, mentre
-  // dopo una pausa manuale mantengono icona ed evidenziazione.
-  // Si azzera al primo avvio dell'audio (evento 'play'), a ogni cambio
-  // di traccia (playAt) e allo stop (resetPlayerState).
-  let listenEnded = false;
+  // Cronologia ascolti: registra una traccia dopo 10 secondi reali
+  // di riproduzione. Per tracce piu' corte di 10 secondi basta meta'
+  // durata. I seek non vengono sommati al tempo ascoltato.
+  const HISTORY_LISTEN_SECONDS = 10;
+  let listenState = { id: null, heard: 0, last: null, sent: false };
+
+  function resetListenState() {
+    const t = playlist[cursor];
+    listenState = { id: t ? t.id : null, heard: 0, last: null, sent: false };
+  }
+
+  function recordListen(track) {
+    if (!track || !track.id) return;
+
+    const body = new FormData();
+    body.append('track_id', String(track.id));
+
+    fetch(BASE_URL + '/index.php?route=media/history-add', {
+      method: 'POST',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      body: body
+    })
+      .then(function (response) { return response.ok ? response.json() : null; })
+      .then(function (data) {
+        if (!data || !data.ok) return;
+        document.dispatchEvent(new CustomEvent('player:listened', {
+          detail: { track: Object.assign({}, track) }
+        }));
+      })
+      .catch(function () {
+        // La cronologia non deve mai interrompere la riproduzione.
+      });
+  }
+
+  function trackListenProgress() {
+    const t = playlist[cursor];
+    if (!t || !t.id || listenState.sent) return;
+    if (listenState.id !== t.id) resetListenState();
+
+    const now = audio.currentTime;
+    if (listenState.last !== null && !audio.paused && !audio.seeking) {
+      const step = now - listenState.last;
+      if (step > 0 && step < 5) listenState.heard += step;
+    }
+    listenState.last = now;
+
+    const duration = audio.duration;
+    if (!duration || !isFinite(duration) || duration <= 0) return;
+
+    const needed = Math.min(HISTORY_LISTEN_SECONDS, duration / 2);
+    if (listenState.heard >= needed) {
+      listenState.sent = true;
+      recordListen(t);
+    }
+  }
 
   function fmt(s) {
     s = Math.floor(s || 0);
@@ -172,7 +219,6 @@ const Player = (function () {
 
   function resetPlayerState(reason) {
     // reason: 'stopped' | 'completed' | 'no-playable-track'
-    listenEnded = false;
     panel.style.display = 'none';
 
     try {
@@ -315,11 +361,7 @@ const Player = (function () {
       }
 
       const btn = li.querySelector('.btn-track-play');
-
-      // Ascolto concluso: nessuna riga è "in riproduzione" né "in ascolto
-      // da …". Il ripristino qui sopra ha già riportato numero, titolo e
-      // slot allo stato normale; la riga cade nel ramo finale (play).
-      const isCurrent = !listenEnded && tid === t.id;
+      const isCurrent = tid === t.id;
 
       if (isCurrent && !rowInContext(li)) {
         // Stesso brano, contesto diverso: segnale leggero, nessuna pausa.
@@ -449,10 +491,7 @@ const Player = (function () {
       return;
     }
 
-    // Nuova traccia in avvio: l'eventuale ascolto concluso è superato,
-    // updateUI() qui sotto deve evidenziare subito la riga.
-    listenEnded = false;
-
+    resetListenState();
     audio.src = t.src;
     audio.load();
     // Il righello si ricostruisce su loadedmetadata con la nuova durata
@@ -482,11 +521,16 @@ const Player = (function () {
   // albumMeta, quindi una traccia "estranea" senza metadati propri
   // erediterebbe artista e cover sbagliati.
   //
+  // Una traccia già ascoltata (prima della corrente) non viene copiata:
+  // si sposta dai "Già ascoltati" in fondo alla coda. Così ogni id resta
+  // in coda una sola volta, come richiedono playTrack e l'evidenziazione.
+  //
   // track: { id, position, title, src, artist, cover, albumId? }
   // Ritorna: 'playing'   → player fermo, la traccia è partita subito
-  //          'queued'    → aggiunta in fondo senza interrompere l'ascolto
-  //          'duplicate' → già presente in coda (id duplicati romperebbero
-  //                        playTrack e l'evidenziazione, quindi bloccati)
+  //          'queued'    → aggiunta (o rimessa) in fondo senza
+  //                        interrompere l'ascolto
+  //          'duplicate' → è la traccia in ascolto o è già tra le
+  //                        successive
   //          'invalid'   → traccia senza src o senza id
   function enqueue(track) {
     if (!track || !track.src || !track.id) return 'invalid';
@@ -502,9 +546,18 @@ const Player = (function () {
       return 'playing';
     }
 
-    if (playlist.some(t => t && t.id === track.id)) return 'duplicate';
-
-    playlist.push(track);
+    const existing = playlist.findIndex(t => t && t.id === track.id);
+    if (existing !== -1) {
+      if (existing >= cursor) return 'duplicate';
+      // Già ascoltata: esce dalla sua posizione e va in fondo. Il
+      // cursore scala di uno perché la traccia tolta stava prima della
+      // corrente, che quindi resta la stessa e non si interrompe.
+      const moved = playlist.splice(existing, 1)[0];
+      cursor -= 1;
+      playlist.push(moved);
+    } else {
+      playlist.push(track);
+    }
 
     // Sincronizza stato globale (stessa disciplina di setPlaylist)
     if (window.__PlaylistState) {
@@ -649,22 +702,14 @@ const Player = (function () {
     return -1;
   }
 
-  // Fine coda senza ripetizione: il player resta caricato sull'ultima
-  // traccia, in pausa a 0:00, così play la riascolta. Lo stop resta
-  // il modo per chiuderlo.
-  // Le righe della tracklist tornano al numero (listenEnded): updateUI()
-  // le ridisegna senza evidenziazione ed emette player:changed, come
-  // faceva prima la notifyChange() diretta.
+  // Fine coda senza ripetizione (album, playlist, Instant Mix o coda
+  // composta a mano): il player si chiude come con lo stop.
+  // resetPlayerState() riporta al numero le righe di ogni lista, toglie
+  // il contesto della playlist o del mix ed emette player:changed, su
+  // cui si aggiornano pulsante hero, righe dell'Instant Mix e pannello
+  // coda (che con la coda vuota si chiude).
   function endOfQueue() {
-    listenEnded = true;
-    try { audio.pause(); } catch (e) { }
-    try { audio.currentTime = 0; } catch (e) { }
-    syncPosition();
-    if (playlist[cursor]) {
-      updateUI();
-    } else {
-      notifyChange();
-    }
+    resetPlayerState('completed');
   }
 
   // Ripeti la traccia usa audio.loop: a fine brano il browser riparte
@@ -702,14 +747,6 @@ const Player = (function () {
     if (window.YTPlayer && typeof window.YTPlayer.stopVideo === 'function') {
       window.YTPlayer.stopVideo();
     }
-    // Ripresa dopo un ascolto concluso (play dello sticky player, spazio,
-    // pulsante hero, play della riga): la riga torna evidenziata. Va
-    // ridisegnata prima di setPlaying(), che aggiorna icona e animazione
-    // dell'equalizzatore appena ricreato.
-    if (listenEnded) {
-      listenEnded = false;
-      updateUI();
-    }
     setPlaying(true);
   });
   audio.addEventListener('pause', () => setPlaying(false));
@@ -741,6 +778,10 @@ const Player = (function () {
   audio.addEventListener('timeupdate', () => {
     if (!audio.duration) return;
     syncPosition();
+    trackListenProgress();
+  });
+  audio.addEventListener('seeking', () => {
+    listenState.last = null;
   });
   audio.addEventListener('loadedmetadata', () => {
     renderTimes();

@@ -1,8 +1,8 @@
--- Grizzly Music Archive 0.6.2
+-- Grizzly Music Archive 0.6.4
 -- Cumulative upgrade migration
 --
--- Brings an existing Grizzly database to the 0.6.2 schema in a single run.
--- Supported starting versions: 0.4.0, 0.4.1, 0.5.0, 0.6.0, 0.6.1 and 0.6.2 itself.
+-- Brings an existing Grizzly database to the 0.6.4 schema in a single run.
+-- Supported starting versions: 0.4.0, 0.4.1, 0.5.0, 0.6.0, 0.6.1, 0.6.2, 0.6.3 and 0.6.4 itself.
 -- Older databases are not covered by this file without specific verification.
 -- Compatible with MySQL 5.7+, MySQL 8.0+ and MariaDB 10.6+.
 --
@@ -11,7 +11,7 @@
 --   immediately, so an interrupted run cannot be rolled back automatically.
 --   The file can simply be run again: each step checks the current state first.
 -- - New installations do not need this file: docker/db/01_schema.sql already
---   contains the 0.6.2 schema.
+--   contains the 0.6.4 schema.
 -- - Historical migrations remain available in earlier Git release tags.
 --   No earlier migration files need to be executed separately.
 --
@@ -415,7 +415,25 @@ SET @grizzly_sql = IF(
 PREPARE grizzly_stmt FROM @grizzly_sql; EXECUTE grizzly_stmt; DEALLOCATE PREPARE grizzly_stmt;
 
 -- ---------------------------------------------------------------------------
--- 12. Verification
+-- 12. Listening history
+--    Persistent recent listening history used by the native queue panel.
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS `listening_history` (
+  `id`          INT(10) UNSIGNED NOT NULL AUTO_INCREMENT,
+  `track_id`    INT(10) UNSIGNED NOT NULL,
+  `listened_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_history_track` (`track_id`),
+  KEY `idx_history_listened_at` (`listened_at`),
+  CONSTRAINT `fk_history_track`
+    FOREIGN KEY (`track_id`) REFERENCES `tracks` (`id`)
+    ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+
+-- ---------------------------------------------------------------------------
+-- 13. Verification
 -- ---------------------------------------------------------------------------
 
 SELECT
@@ -429,6 +447,9 @@ SELECT
     (SELECT COUNT(*) FROM information_schema.TABLES
       WHERE TABLE_SCHEMA = @grizzly_schema
         AND TABLE_NAME IN ('media_scan_ignored', 'media_scan_excluded')) AS scanner_tables_of_2,
+    (SELECT COUNT(*) FROM information_schema.TABLES
+      WHERE TABLE_SCHEMA = @grizzly_schema
+        AND TABLE_NAME = 'listening_history') AS listening_history_table_of_1,
     (SELECT COUNT(*) FROM `settings`
       WHERE `key` IN ('audio_path', 'media_scan_enabled', 'media_scan_path', 'media_scan_bound_root',
                       'media_scan_interval', 'media_scan_stable_seconds')) AS settings_present_of_6,
@@ -456,4 +477,4 @@ SELECT
         HAVING COUNT(*) > 1
     ) AS duplicate_external_paths) AS duplicate_external_source_paths_should_be_0;
 
-SELECT 'Grizzly Music Archive 0.6.2 migration completed.' AS result;
+SELECT 'Grizzly Music Archive 0.6.4 migration completed.' AS result;

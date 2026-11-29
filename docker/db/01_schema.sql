@@ -18,6 +18,7 @@ SET time_zone = "+00:00";
 SET FOREIGN_KEY_CHECKS = 0;
 
 -- Drop children first, then parent tables
+DROP TABLE IF EXISTS `listening_history`;
 DROP TABLE IF EXISTS `playlist_tracks`;
 DROP TABLE IF EXISTS `playlists`;
 DROP TABLE IF EXISTS `audio_files`;
@@ -276,6 +277,23 @@ CREATE TABLE `playlist_tracks` (
   KEY `idx_pt_track` (`track_id`),
   CONSTRAINT `fk_pt_playlist` FOREIGN KEY (`playlist_id`) REFERENCES `playlists` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
   CONSTRAINT `fk_pt_track`    FOREIGN KEY (`track_id`)    REFERENCES `tracks`    (`id`) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Table: listening_history
+-- Persistent recent listening history for the native audio player.
+-- One row per track; listening to the same track again moves it to the top.
+-- ─────────────────────────────────────────────────────────────────────────────
+CREATE TABLE `listening_history` (
+  `id`          INT(10) UNSIGNED NOT NULL AUTO_INCREMENT,
+  `track_id`    INT(10) UNSIGNED NOT NULL,
+  `listened_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_history_track` (`track_id`),
+  KEY `idx_history_listened_at` (`listened_at`),
+  CONSTRAINT `fk_history_track`
+    FOREIGN KEY (`track_id`) REFERENCES `tracks` (`id`)
+    ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ─────────────────────────────────────────────────────────────────────────────
