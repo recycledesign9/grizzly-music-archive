@@ -91,6 +91,16 @@ const Player = (function () {
   let rulerTicks = [];        // [{ el, at }] tacche del righello dei minuti
   let prevRestarts = null;    // ultimo stato dell'etichetta di "precedente"
 
+  // Ascolto concluso: la coda è finita senza ripetizione e il player è
+  // rimasto caricato sull'ultima traccia, in pausa a 0:00 (endOfQueue).
+  // Distinto dalla pausa manuale, che ha lo stesso stato dell'audio:
+  // le righe delle liste tornano al numero, currentTrack() e
+  // currentTrackId() restituiscono null (pulsante hero su "Riproduci
+  // album", righe dell'Instant Mix spente) e il pannello coda mostra
+  // "Nessuna riproduzione". Si azzera al primo avvio dell'audio (evento
+  // 'play'), a ogni cambio di traccia (playAt) e allo stop.
+  let listenEnded = false;
+
   // Cronologia ascolti: registra una traccia dopo 10 secondi reali
   // di riproduzione. Per tracce piu' corte di 10 secondi basta meta'
   // durata. I seek non vengono sommati al tempo ascoltato.
@@ -218,7 +228,8 @@ const Player = (function () {
   }
 
   function resetPlayerState(reason) {
-    // reason: 'stopped' | 'completed' | 'no-playable-track'
+    // reason: 'stopped' | 'no-playable-track'
+    listenEnded = false;
     panel.style.display = 'none';
 
     try {
@@ -361,7 +372,9 @@ const Player = (function () {
       }
 
       const btn = li.querySelector('.btn-track-play');
-      const isCurrent = tid === t.id;
+      // Ascolto concluso: nessuna riga è "in riproduzione" né "in ascolto
+      // da …"; la riga cade nel ramo finale (play).
+      const isCurrent = !listenEnded && tid === t.id;
 
       if (isCurrent && !rowInContext(li)) {
         // Stesso brano, contesto diverso: segnale leggero, nessuna pausa.
@@ -491,6 +504,9 @@ const Player = (function () {
       return;
     }
 
+    // Nuova traccia in avvio: l'eventuale ascolto concluso è superato,
+    // updateUI() deve evidenziare subito la riga.
+    listenEnded = false;
     resetListenState();
     audio.src = t.src;
     audio.load();
@@ -703,13 +719,21 @@ const Player = (function () {
   }
 
   // Fine coda senza ripetizione (album, playlist, Instant Mix o coda
-  // composta a mano): il player si chiude come con lo stop.
-  // resetPlayerState() riporta al numero le righe di ogni lista, toglie
-  // il contesto della playlist o del mix ed emette player:changed, su
-  // cui si aggiornano pulsante hero, righe dell'Instant Mix e pannello
-  // coda (che con la coda vuota si chiude).
+  // composta a mano): il player resta caricato sull'ultima traccia, in
+  // pausa a 0:00, così play la riascolta. Lo stop resta il modo per
+  // chiuderlo. Con listenEnded le righe tornano al numero; updateUI()
+  // emette player:changed, su cui si aggiornano pulsante hero, righe
+  // dell'Instant Mix e pannello coda.
   function endOfQueue() {
-    resetPlayerState('completed');
+    listenEnded = true;
+    try { audio.pause(); } catch (e) { }
+    try { audio.currentTime = 0; } catch (e) { }
+    syncPosition();
+    if (playlist[cursor]) {
+      updateUI();
+    } else {
+      notifyChange();
+    }
   }
 
   // Ripeti la traccia usa audio.loop: a fine brano il browser riparte
@@ -746,6 +770,15 @@ const Player = (function () {
     // quindi nessun entry-point presente o futuro può bypassare la regola.
     if (window.YTPlayer && typeof window.YTPlayer.stopVideo === 'function') {
       window.YTPlayer.stopVideo();
+    }
+    // Ripresa dopo un ascolto concluso (play dello sticky player, spazio,
+    // play della riga): la riga torna evidenziata e il nuovo ascolto
+    // conta di nuovo per la cronologia. Va ridisegnata prima di
+    // setPlaying(), che aggiorna icona e animazione dell'equalizzatore.
+    if (listenEnded) {
+      listenEnded = false;
+      resetListenState();
+      updateUI();
     }
     setPlaying(true);
   });
@@ -950,14 +983,18 @@ const Player = (function () {
     refreshUI: updateUI,
     currentSrc: () => audio.src,
     currentIndex: () => cursor,
-    currentTrackId: () => (playlist[cursor] ? playlist[cursor].id : null),
+    // A ascolto concluso nessuna traccia è "corrente" per le pagine
+    // (pulsante hero, Instant Mix, playlist): restituisce null.
+    currentTrackId: () => (!listenEnded && playlist[cursor] ? playlist[cursor].id : null),
     // Contesto caricato: "playlist:ID", "album:ID" oppure '' se fermo.
     context: () => (cursor === -1 ? '' : currentContext()),
     // Stato play/pausa e traccia corrente: usati dal pulsante hero
     // "Riproduci album" per calcolare i suoi tre stati.
     isPlaying: () => !!(audio.src && !audio.paused),
     hasTrackLoaded: () => !!audio.src,
-    currentTrack: () => (playlist[cursor] || null),
+    currentTrack: () => (listenEnded ? null : (playlist[cursor] || null)),
+    // Coda finita, player ancora caricato sull'ultima traccia
+    isEnded: () => listenEnded,
     // Toggle play/pausa dall'esterno (pulsante hero). Non avvia nulla se
     // non c'è una sorgente caricata: in quel caso il chiamante fa load().
     togglePlay: () => {

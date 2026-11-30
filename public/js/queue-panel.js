@@ -339,7 +339,7 @@
       count++;
     });
 
-    historyHead.textContent = 'Già ascoltati · ' + count;
+    historyHead.textContent = 'Ascoltati · ' + count;
     historyBox.hidden = count === 0;
     historyTools.hidden = count === 0;
   }
@@ -418,6 +418,9 @@
 
     const audio = document.getElementById('global-audio');
     const isPaused = !audio || audio.paused;
+    // Coda finita: il player resta sull'ultima traccia in pausa a 0:00
+    const isEnded = typeof Player.isEnded === 'function' && Player.isEnded();
+    const stateLabel = isPaused ? 'In pausa' : 'In riproduzione';
 
     // ── In riproduzione
     // Se la traccia è la stessa del render precedente (es. play/pausa)
@@ -427,10 +430,20 @@
     // nel player. Ricostruirla creerebbe un'icona nata in pausa, con le
     // barre ferme nella fase di ritardo dell'animazione (forma storpia).
     const t = snapshot[cur];
-    if (t && nowEl.dataset.trackId === String(t.id) && nowEl.querySelector('.qp-now-label')) {
+    if (isEnded) {
+      // Coda finita: niente traccia in testa, né icona né copertina.
+      // L'ultima traccia torna tra i "Già ascoltati". trackId vuoto:
+      // alla ripresa la sezione si ricostruisce da capo.
+      nowEl.innerHTML = '';
+      nowEl.dataset.trackId = '';
+      const empty = document.createElement('div');
+      empty.className = 'qp-empty qp-now-empty';
+      empty.textContent = 'Nessuna riproduzione';
+      nowEl.appendChild(empty);
+    } else if (t && nowEl.dataset.trackId === String(t.id) && nowEl.querySelector('.qp-now-label')) {
       const nowLabel = nowEl.querySelector('.qp-now-label');
       const stateText = nowLabel.querySelector('.qp-now-state');
-      if (stateText) stateText.textContent = isPaused ? 'In pausa' : 'In riproduzione';
+      if (stateText) stateText.textContent = stateLabel;
       const icon = nowLabel.querySelector('.track-playing-icon');
       if (icon) icon.classList.toggle('paused', isPaused);
       const ctxNow = contextName();
@@ -455,7 +468,7 @@
         + '<span class="bar"></span><span class="bar"></span><span class="bar"></span></span>';
       const labelText = document.createElement('span');
       labelText.className = 'qp-now-state';
-      labelText.textContent = isPaused ? 'In pausa' : 'In riproduzione';
+      labelText.textContent = stateLabel;
       label.appendChild(labelText);
       const ctx = contextName();
       if (ctx) {
@@ -500,10 +513,13 @@
     clearBtn.hidden = nextCount === 0;
     // Dopo "Rimuovi tutto" l'avviso con "Annulla" prende il posto del
     // messaggio di coda vuota finché la rimozione è annullabile.
-    nextEmpty.hidden = nextCount > 0 || !!undo;
+    // A coda finita, senza tracce accodate, la sezione non compare:
+    // "Nessuna riproduzione" basta.
+    nextHead.hidden = isEnded && nextCount === 0 && !undo;
+    nextEmpty.hidden = nextCount > 0 || !!undo || isEnded;
     undoEl.hidden = !undo;
 
-    renderHistory(t ? t.id : null);
+    renderHistory(t && !isEnded ? t.id : null);
 
     initSortable();
   }
