@@ -437,7 +437,7 @@
       nowEl.innerHTML = '';
       nowEl.dataset.trackId = '';
       const empty = document.createElement('div');
-      empty.className = 'qp-empty qp-now-empty';
+      empty.className = 'qp-now-empty';
       empty.textContent = 'Nessuna riproduzione';
       nowEl.appendChild(empty);
     } else if (t && nowEl.dataset.trackId === String(t.id) && nowEl.querySelector('.qp-now-label')) {
@@ -536,8 +536,9 @@
 
   // ── Rimuovi tutti i successivi ──────────────────────────────
   // Restano traccia in ascolto e già ascoltati: l'ascolto non si
-  // interrompe. A fine traccia, senza successivi, il player si chiude
-  // (con "Ripeti la coda" riparte dalla prima traccia).
+  // interrompe. A fine traccia, senza successivi, il player resta
+  // visibile su "Nessuna riproduzione" (con "Ripeti la coda" riparte
+  // dalla prima traccia).
   function clearNext() {
     const list = Player.getPlaylist();
     const cur = Player.currentIndex();

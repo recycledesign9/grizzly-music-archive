@@ -201,7 +201,21 @@ var PlaylistPlayer = (function () {
     reorderQueue: reorderQueue,
     refreshQueue: refreshQueue,
     removeFromQueue: removeFromQueue,
-    activeId: function () { return _activePlaylistId; }
+    // Una playlist è attiva per le pagine solo se è il contesto corrente
+    // del Player ("playlist:ID"). A coda finita, con Instant Mix, con una
+    // traccia singola o con un album il contesto è diverso e qui si
+    // restituisce null. _activePlaylistId resta impostato: se la coda
+    // riparte senza ricaricarla (es. da una riga del pannello coda) il
+    // contesto torna "playlist:ID" e la playlist torna attiva.
+    activeId: function () {
+      if (_activePlaylistId === null) return null;
+      if (typeof Player === 'undefined' || typeof Player.context !== 'function') {
+        return _activePlaylistId;
+      }
+      return Player.context() === 'playlist:' + _activePlaylistId
+        ? _activePlaylistId
+        : null;
+    }
   };
 
 })();

@@ -11,6 +11,9 @@
       <a id="sp-cover-link" href="#" title="Vai al disco">
         <img id="sp-cover-img" src="<?= BASE_URL ?>/public/img/placeholder.png" alt="Cover" onerror="this.onerror=null;this.src='<?= BASE_URL ?>/public/img/placeholder.png'">
       </a>
+      <!-- Coda finita (.is-ended): al posto della copertina il vinile
+           delle playlist vuote (.grz-vinyl, app.css) -->
+      <span class="sp-cover-vinyl grz-vinyl" aria-hidden="true"></span>
     </div>
     <div class="sp-meta">
       <div class="sp-track" id="sp-track-title">—</div>

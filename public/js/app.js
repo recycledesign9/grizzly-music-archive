@@ -91,15 +91,28 @@ const Player = (function () {
   let rulerTicks = [];        // [{ el, at }] tacche del righello dei minuti
   let prevRestarts = null;    // ultimo stato dell'etichetta di "precedente"
 
-  // Ascolto concluso: la coda è finita senza ripetizione e il player è
-  // rimasto caricato sull'ultima traccia, in pausa a 0:00 (endOfQueue).
-  // Distinto dalla pausa manuale, che ha lo stesso stato dell'audio:
-  // le righe delle liste tornano al numero, currentTrack() e
-  // currentTrackId() restituiscono null (pulsante hero su "Riproduci
-  // album", righe dell'Instant Mix spente) e il pannello coda mostra
-  // "Nessuna riproduzione". Si azzera al primo avvio dell'audio (evento
-  // 'play'), a ogni cambio di traccia (playAt) e allo stop.
+  // Ascolto concluso: la coda è finita senza ripetizione (endOfQueue).
+  // La barra resta visibile ma vuota, con "Nessuna riproduzione", e i
+  // comandi di trasporto sono spenti: si riparte da una pagina (disco,
+  // playlist, riga della tracklist, "Ascoltati"). La coda resta in
+  // memoria per il pannello. Le righe delle
+  // liste tornano al numero, currentTrack() e currentTrackId()
+  // restituiscono null (pulsante hero su "Riproduci album", righe
+  // dell'Instant Mix spente) e il pannello coda mostra "Nessuna
+  // riproduzione". Si azzera al primo avvio dell'audio (evento 'play'),
+  // a ogni cambio di traccia (playAt) e allo stop. Va cambiato solo con
+  // setEnded(), che spegne e riaccende anche play, precedente,
+  // successiva e barra di avanzamento.
   let listenEnded = false;
+
+  function setEnded(value) {
+    listenEnded = value;
+    if (seek) seek.disabled = value;
+    if (btnPlay) btnPlay.disabled = value;
+    if (btnPrev) btnPrev.disabled = value;
+    if (btnNext) btnNext.disabled = value;
+    panel.classList.toggle('is-ended', value);
+  }
 
   // Cronologia ascolti: registra una traccia dopo 10 secondi reali
   // di riproduzione. Per tracce piu' corte di 10 secondi basta meta'
@@ -229,7 +242,7 @@ const Player = (function () {
 
   function resetPlayerState(reason) {
     // reason: 'stopped' | 'no-playable-track'
-    listenEnded = false;
+    setEnded(false);
     panel.style.display = 'none';
 
     try {
@@ -324,9 +337,9 @@ const Player = (function () {
     });
   }
 
-  function updateUI() {
-    const t = playlist[cursor];
-    if (!t) return;
+  // Barra del player: traccia corrente (titolo, artista, copertina,
+  // link al disco o alla playlist, titolo della scheda del browser)
+  function showTrackInBar(t) {
     trackEl.textContent = t.position + '. ' + t.title;
     // Artista per traccia (playlist multi-artista) con fallback
     // sull'artista dell'album — stesso pattern già usato per la cover.
@@ -350,6 +363,27 @@ const Player = (function () {
         coverLink.href = BASE_URL + '/index.php?route=albums/detail/' + albumMeta.id;
         coverLink.title = 'Vai al disco';
       }
+    }
+  }
+
+  // Barra a coda finita: resta visibile ma non mostra l'ultima traccia.
+  // Copertina e artista li nasconde il CSS (.is-ended, messa da
+  // setEnded): al loro posto il vinile di footer.php.
+  function showIdleBar() {
+    trackEl.textContent = 'Nessuna riproduzione';
+    artistEl.textContent = '';
+    document.title = 'Music Archive';
+    const coverLink = document.getElementById('sp-cover-link');
+    if (coverLink) coverLink.removeAttribute('href');
+  }
+
+  function updateUI() {
+    const t = playlist[cursor];
+    if (!t) return;
+    if (listenEnded) {
+      showIdleBar();
+    } else {
+      showTrackInBar(t);
     }
 
     // Evidenzia riga attiva nella tracklist e aggiorna pulsanti play/pause
@@ -506,7 +540,7 @@ const Player = (function () {
 
     // Nuova traccia in avvio: l'eventuale ascolto concluso è superato,
     // updateUI() deve evidenziare subito la riga.
-    listenEnded = false;
+    setEnded(false);
     resetListenState();
     audio.src = t.src;
     audio.load();
@@ -542,7 +576,8 @@ const Player = (function () {
   // in coda una sola volta, come richiedono playTrack e l'evidenziazione.
   //
   // track: { id, position, title, src, artist, cover, albumId? }
-  // Ritorna: 'playing'   → player fermo, la traccia è partita subito
+  // Ritorna: 'playing'   → player fermo o coda finita, la traccia è
+  //                        partita subito
   //          'queued'    → aggiunta (o rimessa) in fondo senza
   //                        interrompere l'ascolto
   //          'duplicate' → è la traccia in ascolto o è già tra le
@@ -551,8 +586,9 @@ const Player = (function () {
   function enqueue(track) {
     if (!track || !track.src || !track.id) return 'invalid';
 
-    // Player fermo / coda vuota → comportati come un load a traccia singola
-    if (!playlist.length || cursor === -1) {
+    // Player fermo, coda vuota o coda finita (play spento) → comportati
+    // come un load a traccia singola: il brano parte subito
+    if (!playlist.length || cursor === -1 || listenEnded) {
       load({
         id: track.albumId || null,
         cover: track.cover || '',
@@ -601,7 +637,8 @@ const Player = (function () {
   function seekFill() {
     if (!seek) return;
     const d = audio.duration;
-    const hasDur = !!d && isFinite(d);
+    // A coda finita la barra è vuota: niente posizione né buffer
+    const hasDur = !listenEnded && !!d && isFinite(d);
     const pct = hasDur
       ? Math.min(100, (audio.currentTime / d) * 100)
       : (parseFloat(seek.value) / SEEK_MAX) * 100;
@@ -623,6 +660,11 @@ const Player = (function () {
 
   // Tempo corrente a sinistra; a destra durata oppure tempo residuo
   function renderTimes() {
+    if (listenEnded) {
+      if (timeCur) timeCur.textContent = '0:00';
+      if (timeDur) timeDur.textContent = '0:00';
+      return;
+    }
     const d = audio.duration;
     if (!d || !isFinite(d)) return;
     const cur = Math.min(audio.currentTime, d);
@@ -719,20 +761,34 @@ const Player = (function () {
   }
 
   // Fine coda senza ripetizione (album, playlist, Instant Mix o coda
-  // composta a mano): il player resta caricato sull'ultima traccia, in
-  // pausa a 0:00, così play la riascolta. Lo stop resta il modo per
-  // chiuderlo. Con listenEnded le righe tornano al numero; updateUI()
-  // emette player:changed, su cui si aggiornano pulsante hero, righe
+  // composta a mano): la barra resta visibile con "Nessuna riproduzione"
+  // e i comandi di trasporto spenti. Lo stop resta il modo per chiuderla.
+  // updateUI() riporta le righe al numero, svuota la barra ed emette
+  // player:changed, su cui si aggiornano pulsante hero, righe
   // dell'Instant Mix e pannello coda.
   function endOfQueue() {
-    listenEnded = true;
+    setEnded(true);
     try { audio.pause(); } catch (e) { }
     try { audio.currentTime = 0; } catch (e) { }
+    if (seek) seek.value = 0;
+    clearRuler();
+    hideHover();
     syncPosition();
     if (playlist[cursor]) {
       updateUI();
     } else {
       notifyChange();
+    }
+    // Le viste delle playlist (Panoramica, elenco, dettaglio) leggono
+    // context() e PlaylistPlayer.activeId(), che a coda finita non
+    // indicano più nessuna playlist. L'evento 'pause' le ha già
+    // aggiornate un istante prima, quando l'ascolto non era ancora
+    // concluso: vanno riallineate qui.
+    if (typeof window.__syncPlaylistListUI === 'function') {
+      window.__syncPlaylistListUI();
+    }
+    if (typeof window.__syncPlayAllBtn === 'function') {
+      window.__syncPlayAllBtn();
     }
   }
 
@@ -764,21 +820,22 @@ const Player = (function () {
 
   // Audio events
   audio.addEventListener('play', () => {
+    // Avvio diretto dell'audio a coda finita, senza passare dai comandi
+    // del player: tasti multimediali, controlli del browser o del
+    // sistema (Chrome, Centro di Controllo). Riprenderebbe l'ultimo
+    // brano: si rimette subito in pausa, come il pulsante play spento.
+    // Viene prima della regola su YouTube: un avvio ignorato non deve
+    // fermare un video aperto.
+    if (listenEnded) {
+      audio.pause();
+      return;
+    }
     // Regola unica di mutua esclusione: qualsiasi avvio dell'audio nativo
     // (btnPlay, spacebar, toggle traccia, playAt) chiude il player YouTube.
     // L'evento 'play' scatta per ogni play() da qualsiasi punto del codice,
     // quindi nessun entry-point presente o futuro può bypassare la regola.
     if (window.YTPlayer && typeof window.YTPlayer.stopVideo === 'function') {
       window.YTPlayer.stopVideo();
-    }
-    // Ripresa dopo un ascolto concluso (play dello sticky player, spazio,
-    // play della riga): la riga torna evidenziata e il nuovo ascolto
-    // conta di nuovo per la cronologia. Va ridisegnata prima di
-    // setPlaying(), che aggiorna icona e animazione dell'equalizzatore.
-    if (listenEnded) {
-      listenEnded = false;
-      resetListenState();
-      updateUI();
     }
     setPlaying(true);
   });
@@ -827,6 +884,9 @@ const Player = (function () {
   // Controls
   btnPlay.addEventListener('click', () => {
     if (!audio.src) return;
+    // Coda finita: play è spento (setEnded); il controllo copre anche
+    // un clic arrivato prima che il pulsante fosse disattivato
+    if (listenEnded) return;
     audio.paused ? safePlay() : audio.pause();
   });
   btnPrev.addEventListener('click', () => {
@@ -870,7 +930,7 @@ const Player = (function () {
   // il click sulla track funziona già nativamente.
   seek.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'touch') return;
-    if (!audio.duration) return;
+    if (listenEnded || !audio.duration) return;
     const rect = seek.getBoundingClientRect();
     if (!rect.width) return;
     let ratio = (e.clientX - rect.left) / rect.width;
@@ -891,6 +951,7 @@ const Player = (function () {
   if (seekWrap) {
     seekWrap.addEventListener('pointermove', (e) => {
       if (e.pointerType !== 'mouse' || !hoverLine || !hoverTip) return;
+      if (listenEnded) { hideHover(); return; }
       const d = audio.duration;
       const ratio = ratioAt(e);
       if (!d || !isFinite(d) || ratio === null) { hideHover(); return; }
@@ -904,7 +965,7 @@ const Player = (function () {
     seekWrap.addEventListener('pointerleave', hideHover);
     seekWrap.addEventListener('pointerdown', (e) => {
       if (e.pointerType !== 'mouse' || e.button !== 0) return;
-      if (e.target === seek) return;
+      if (listenEnded || e.target === seek) return;
       const d = audio.duration;
       if (!d || !isFinite(d)) return;
       const ratio = ratioAt(e);
@@ -987,7 +1048,11 @@ const Player = (function () {
     // (pulsante hero, Instant Mix, playlist): restituisce null.
     currentTrackId: () => (!listenEnded && playlist[cursor] ? playlist[cursor].id : null),
     // Contesto caricato: "playlist:ID", "album:ID" oppure '' se fermo.
-    context: () => (cursor === -1 ? '' : currentContext()),
+    // A coda finita nessun contesto è attivo: la coda resta in memoria,
+    // ma le pagine devono offrire "Riproduci" e non "Riprendi". Il
+    // contesto interno (albumMeta) non viene toccato e torna valido
+    // appena la coda riparte (es. da una riga del pannello).
+    context: () => ((cursor === -1 || listenEnded) ? '' : currentContext()),
     // Stato play/pausa e traccia corrente: usati dal pulsante hero
     // "Riproduci album" per calcolare i suoi tre stati.
     isPlaying: () => !!(audio.src && !audio.paused),
@@ -999,6 +1064,7 @@ const Player = (function () {
     // non c'è una sorgente caricata: in quel caso il chiamante fa load().
     togglePlay: () => {
       if (!audio.src) return;
+      if (listenEnded) return;
       if (audio.paused) { safePlay(); } else { audio.pause(); }
     },
     // Restituisce copia dell'array playlist corrente (per reorderQueue)
@@ -1143,7 +1209,10 @@ function initTracklistPlayers() {
       // una playlist, il clic avvia l'album da questa traccia.
       const sameContext = (typeof Player.context !== 'function') ||
         Player.context() === 'album:' + window.__album.id;
-      if (audio && audio.src === src && sameContext) {
+      // A coda finita il clic sulla riga avvia proprio quel brano (load):
+      // riprendere l'audio fermo farebbe ripartire la coda dall'inizio.
+      const ended = typeof Player.isEnded === 'function' && Player.isEnded();
+      if (audio && audio.src === src && sameContext && !ended) {
         if (audio.paused) {
           audio.play().catch(function (err) {
             console.warn('[Player] Impossibile riprendere audio:', err.message);

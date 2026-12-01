@@ -359,6 +359,16 @@ audio.track-player {
 .sp-btn.is-on:hover {
   color: #ffc933;
 }
+/* Comando non disponibile (es. "precedente" a coda finita) */
+.sp-btn:disabled,
+.sp-btn:disabled:hover {
+  color: rgba(255, 255, 255, 0.22);
+  background: none;
+  cursor: default;
+}
+.sp-btn:disabled:active {
+  transform: none;
+}
 
 .sp-btn-main {
   width: 46px;
@@ -374,6 +384,12 @@ audio.track-player {
 }
 .sp-btn-main:active {
   transform: scale(0.95);
+}
+.sp-btn-main:disabled,
+.sp-btn-main:disabled:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.3);
+  box-shadow: none;
 }
 
 /* Ripeti: punto ambra = attivo, badge "1" = ripete la traccia */
@@ -780,7 +796,8 @@ body:has(#sticky-player[style*="flex"]) {
     font-size: 19px;
   }
 
-  .sp-cover img {
+  .sp-cover img,
+  .sp-cover .sp-cover-vinyl {
     width: 44px;
     height: 44px;
   }
@@ -803,7 +820,8 @@ body:has(#sticky-player[style*="flex"]) {
     height: 42px;
     font-size: 18px;
   }
-  .sp-cover img {
+  .sp-cover img,
+  .sp-cover .sp-cover-vinyl {
     width: 40px;
     height: 40px;
   }
@@ -816,6 +834,75 @@ body:has(#sticky-player[style*="flex"]) {
   .sp-tick-label,
   .sp-time {
     transition: none;
+  }
+}
+
+/* ── Coda finita ──
+   app.js mette .is-ended su #sticky-player. La barra resta visibile
+   ma non mostra l'ultima traccia: al posto della copertina il vinile
+   delle playlist vuote (.grz-vinyl, definito più avanti), il testo
+   "Nessuna riproduzione" nel grigio dell'artista, tempi attenuati,
+   play, precedente, successiva e barra di avanzamento spenti.
+   Le regole del vinile hanno .sp-cover davanti: .grz-vinyl viene dopo
+   nel file e a parità di specificità prevarrebbe. */
+.sp-cover .sp-cover-vinyl {
+  display: none;
+  width: 52px;
+  height: 52px;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 4px 12px rgba(0, 0, 0, 0.35);
+}
+.sp-cover .sp-cover-vinyl::after {
+  /* foro centrale del colore della barra, non del fondo pagina */
+  background: var(--grz-chassis, #0a0e14);
+}
+.sticky-player.is-ended .sp-cover a {
+  display: none;
+}
+.sticky-player.is-ended .sp-cover .sp-cover-vinyl {
+  display: block;
+}
+.sticky-player.is-ended .sp-track {
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.58);
+}
+.sticky-player.is-ended .sp-artist,
+.sticky-player.is-ended .sp-context {
+  /* l'etichetta della playlist torna da sola quando la coda riparte:
+     lo stile inline di playlist-player.js non viene toccato */
+  display: none;
+}
+.sticky-player.is-ended .sp-time {
+  color: rgba(255, 255, 255, 0.4);
+}
+.sticky-player.is-ended .sp-seek-wrap,
+.sticky-player.is-ended .sp-seek {
+  cursor: default;
+}
+.sticky-player.is-ended .sp-seek::-webkit-slider-thumb {
+  opacity: 0;
+}
+.sticky-player.is-ended .sp-seek::-moz-range-thumb {
+  opacity: 0;
+}
+/* Stop è l'unico modo per chiudere la barra a coda finita: su touch e
+   su schermi stretti, dove di norma è nascosto, a coda finita torna
+   visibile. Su schermi stretti precedente e successiva, spenti,
+   lasciano il posto a stop. Specificità più alta delle regole che
+   nascondono #sp-stop, anch'esse con !important. */
+@media (pointer: coarse) {
+  .sticky-player.is-ended #sp-stop {
+    display: flex !important;
+  }
+}
+@media (max-width: 575.98px) {
+  .sticky-player.is-ended #sp-stop {
+    display: flex !important;
+  }
+  .sticky-player.is-ended #sp-prev,
+  .sticky-player.is-ended #sp-next {
+    display: none !important;
   }
 }
 
@@ -4444,6 +4531,11 @@ html[data-bs-theme="dark"] .qp-panel {
 }
 .qp-now:empty {
   display: none;
+}
+/* Coda finita: al posto della traccia in ascolto */
+.qp-now-empty {
+  font-size: 0.8125rem;
+  color: var(--qp-muted);
 }
 .qp-now-label {
   display: flex;
