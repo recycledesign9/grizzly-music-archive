@@ -7,12 +7,12 @@
 ![GitHub release](https://img.shields.io/github/v/release/recycledesign9/grizzly-music-archive?display_name=tag)
 ![License](https://img.shields.io/github/license/recycledesign9/grizzly-music-archive)
 ![Docker](https://img.shields.io/badge/docker-compose-blue)
-![PHP](https://img.shields.io/badge/PHP-8.3.36-777bb4)
+![PHP](https://img.shields.io/badge/PHP-8.3.37-777bb4)
 ![MySQL](https://img.shields.io/badge/MySQL-8.0-4479A1)
 ![Self-hosted](https://img.shields.io/badge/self--hosted-ready-success)
 
 > A self-hosted web application for cataloguing and listening to your personal vinyl, CD, cassette and digital collection.
-> **Default Docker stack:** PHP 8.3.36 + Apache and MySQL 8.0.46 (Debian variant). Bootstrap 5 · Vanilla JS. No separate frontend build step. Legacy PHP 7.4 deployments are not security-supported.
+> **Docker stack:** PHP + Apache and MySQL 8.0.46 (Debian variant). Bootstrap 5 · Vanilla JS. No separate frontend build step. Legacy PHP 7.4 deployments are not security-supported.
 
 ---
 
@@ -105,7 +105,7 @@ Keep installation-specific environment values in `.env` rather than changing `do
 docker compose up -d --build
 ```
 
-Docker builds **PHP 8.3.36 + Apache**, starts **MySQL 8.0.46 (Debian image)** and the background scan worker, imports the schema and demo data **only when the database volume is new**, and serves the app at `BASE_URL`. Both `app` and `worker` use the same PHP image. Use `--build` the first time; afterwards `docker compose up -d` is enough. For an existing installation, read the upgrade precautions below before running Compose.
+Docker builds the PHP/Apache image, starts **MySQL 8.0.46 (Debian image)** and the background scan worker, imports the schema and demo data **only when the database volume is new**, and serves the app at `BASE_URL`. Both `app` and `worker` use the same PHP image. Use `--build` the first time; afterwards `docker compose up -d` is enough. For an existing installation, read the upgrade precautions below before running Compose.
 
 > The **first startup** can take several minutes while images are downloaded and built. Later starts are much faster.
 
@@ -151,15 +151,11 @@ docker compose logs -f worker
 
 ---
 
-## 🔧 Docker runtime update — PHP 8.3.36 / MySQL 8.0.46-debian
+## ⬆️ Upgrading an existing installation
 
-The `Dockerfile` upgrades the shared app/worker runtime from PHP 8.1 to **PHP 8.3.36**, disables `session.upload_progress.enabled` at PHP configuration level, and makes application PHP/CSS/JS/font files readable by Apache. The `docker-compose.yml` updates **only the default MySQL image** from `mysql:8.0` to `mysql:8.0.46-debian`, plus comments describing the version. **No service definitions, dependencies, mounts, environment variables or named volumes were changed.**
+The `Dockerfile` pins the PHP/Apache base image by digest. `app` and `worker` share this image; the database is a separate service. **PHP updates never require a MySQL major-version upgrade.** Check [supported PHP versions](https://www.php.net/supported-versions.php) and update the pinned digest when security fixes are released.
 
-The Docker configuration uses a shared PHP image for the web application and scanner worker. After updating, verify dashboard, album operations, audio playback, and scanner functionality in your own environment.
-
-### Existing installations: preserve local configuration and data
-
-**Do not overwrite** `.env`, local Compose overrides, backups, or folders containing your music. Docker Compose merges local override files when present; confirm the **effective** database image before recreating containers. Upgrading PHP does not require a MySQL major-version change:
+**Protect your existing installation:** keep `.env`, Compose overrides, database volumes, uploads, backups and host music directories. Before updating, confirm the effective database image and back up your data. If your installation runs an older MySQL major version, preserve that image with a local override; never start a different MySQL major version against the same data volume.
 
 ```bash
 docker compose config -q
@@ -167,34 +163,26 @@ docker compose config | grep -E 'image: (mysql:|grizzly-music-archive:)'
 docker compose exec -T db sh -c 'mysql --version'
 ```
 
-If an existing installation runs an older MySQL major version, **do not point the new image at that database volume as part of a PHP update**. Keep the currently deployed database image through an installation-specific override until a database upgrade has been planned, backed up and tested independently. Major-version upgrades change the data directory and are not undone simply by restoring the old container image. See the [official MySQL upgrade documentation](https://dev.mysql.com/doc/refman/8.0/en/upgrade-binary-package.html).
-
-### Back up before deploying
-
-From the **existing running installation**, save copies outside the Docker build context:
+Back up the running installation **outside the build context**:
 
 ```bash
 umask 077
-mkdir -p ../grizzly-backups
-chmod 700 ../grizzly-backups
-
-docker compose exec -T db sh -c \
-  'exec mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction --routines --triggers "$MYSQL_DATABASE"' \
-  > "../grizzly-backups/grizzly-db-$(date +%Y%m%d-%H%M%S).sql"
-
-docker compose exec -T app tar -C /var/www/html/public -cf - uploads \
-  > "../grizzly-backups/grizzly-uploads-$(date +%Y%m%d-%H%M%S).tar"
+mkdir -p ../grizzly-backups && chmod 700 ../grizzly-backups
+docker compose exec -T db sh -c 'exec mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction --routines --triggers "$MYSQL_DATABASE"' > "../grizzly-backups/grizzly-db-$(date +%Y%m%d-%H%M%S).sql"
+docker compose exec -T app tar -C /var/www/html/public -cf - uploads > "../grizzly-backups/grizzly-uploads-$(date +%Y%m%d-%H%M%S).tar"
 ```
 
-Verify that backups are nonempty and readable; keep an independent backup of host-stored music because external/indexed-in-place audio is not contained in `uploads_data`. Do not run `docker compose down -v`, delete Docker volumes, or alter media directories to perform this PHP update.
+Check that backups are nonempty and readable. External music indexed in place is **not** included in the uploads backup; retain a separate backup of your music library.
 
-### Build and verify
-
-For an existing installation, after confirming the **effective** database image is safe for the existing data directory and backing up the archive, rebuild PHP and recreate **only the web and worker containers**:
+Read the release notes before updating. Database migrations, if required, must be run separately and **only** on existing databases; fresh installations already load `docker/db/01_schema.sql`.
 
 ```bash
-docker compose config -q
-docker compose build --pull app
+# Stop only the app and worker; leave MySQL running.
+docker compose stop app worker
+git pull --ff-only
+# If the release notes require a migration, run the specified file first.
+# Available files: docker/db/migrations/
+docker compose build app
 docker compose up -d --no-deps app worker
 docker compose ps
 docker compose exec -T app php -v
@@ -202,46 +190,7 @@ docker compose exec -T worker php -v
 docker compose exec -T app php -i | grep session.upload_progress.enabled
 ```
 
-Expected result: **PHP 8.3.36** in both `app` and `worker`, with `session.upload_progress.enabled => Off => Off`. Verify dashboard, album details, MP3/FLAC playback and scanner settings. Database schema changes, when required by a release, are a **separate step** described below: do not apply upgrade migrations on a newly initialized database.
-
-A pinned image tag will not automatically receive future PHP security fixes. Follow [supported PHP versions](https://www.php.net/supported-versions.php) and validate new patched images before updating the published Dockerfile.
-
----
-
-## ⬆️ Upgrading an existing installation
-
-Always read the release notes for the version you are installing. Some releases only require an application rebuild; others also include a database migration.
-
-**Back up your database before every upgrade.** Preserve the existing MySQL major version and Docker volumes unless the release notes explicitly require a database-engine upgrade.
-
-```bash
-# Keep MySQL running, but stop the application and scanner during the upgrade.
-docker compose stop app worker
-
-git pull
-
-# Confirm the effective database image before touching the database.
-docker compose config | grep -E "image: (mysql:|grizzly-music-archive:)"
-
-# If the release notes require a database migration, list the available files:
-ls -1 docker/db/migrations/
-
-# Then run the migration file specified by the release notes, for example:
-# docker compose exec -T db sh -c \
-#   'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"' \
-#   < docker/db/migrations/grizzly_X.Y.Z_migration.sql
-
-docker compose build --pull app
-docker compose up -d --no-deps app worker
-docker compose ps
-```
-
-Fresh installations already load the current schema from `docker/db/01_schema.sql` and do not need upgrade migrations.
-
-Cumulative migration files are intended for existing installations and add only schema changes that are missing. Follow the release notes for the target version to know whether a migration is required and which file to run. The commands above intentionally leave the database container and its volumes untouched.
-
-If `docker compose config` shows a different MySQL major version from the one already in use, keep the previously deployed database image through a local override and plan the database-engine upgrade separately.
-
+Verify the dashboard, album editing, MP3/FLAC playback and automatic scanner. `session.upload_progress.enabled` should be `Off`. **Never run `docker compose down -v`** on an installation containing real data, and do not remove or replace database volumes during a PHP update.
 
 ---
 
@@ -287,7 +236,7 @@ ALLOWED_HOSTS=grizzly.local,grizzly.local:8082,192.168.1.x:8082
 
 ## 🛠 Local Development (without Docker)
 
-Requirements (legacy non-Docker development): PHP 7.4+ at application level, MySQL 5.7+ or MariaDB 10.6+, Apache with `mod_rewrite`. **PHP 7.4 is end-of-life and is not recommended for an exposed or production installation**; use a supported, patched PHP runtime instead. The Docker path above is verified on PHP 8.3.36.
+Requirements (legacy non-Docker development): PHP 7.4+ at application level, MySQL 5.7+ or MariaDB 10.6+, Apache with `mod_rewrite`. **PHP 7.4 is end-of-life and is not recommended for an exposed or production installation**; use a supported, patched PHP runtime instead. The Docker runtime is specified in `Dockerfile`.
 
 ```bash
 # 1. Import the database
@@ -388,7 +337,7 @@ Infrastructure settings live in `.env` (see `.env.example`). The watched folder 
 ## 🔒 Security Notes
 
 - **No built-in authentication**: restrict access at the proxy or network level if the app is reachable from outside your LAN (see the access control notice above).
-- **Runtime:** Docker uses PHP `8.3.36` with `session.upload_progress.enabled=0`; keep the runtime patched and rebuild both app and worker after security updates.
+- **Runtime:** Docker pins the PHP base image by digest and disables `session.upload_progress.enabled`; update the digest for security releases and rebuild both app and worker.
 - **MySQL:** the default Docker image is `mysql:8.0.46-debian`. Existing installations with an older major version must keep their current database image until a separate, tested database migration is completed.
 - **Host filesystem access:** the official `app` service mounts host `/` under `/hostfs` read-write, while `worker` mounts it read-only. This behavior remains unchanged for scanner/path compatibility but is broad access: run Grizzly only on trusted systems and restrict the web entry point.
 - **Publishing:** do not expose an unauthenticated instance directly to the Internet. Place an authenticated reverse proxy with HTTPS or a VPN in front of it.
