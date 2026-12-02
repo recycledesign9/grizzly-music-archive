@@ -1,4 +1,4 @@
-FROM php:8.3.36-apache@sha256:11093ce0630a495ce9436647d2939b5ca44b411d2a04917afe8b2d051ae2d2ed
+FROM php:8.3.37-apache@sha256:28e8ffe3a7265b554113c252d42f1367edcc7f2d4d925f87c31b8529e1e58fcd
 
 RUN apt-get update && apt-get install -y \
         libpng-dev \
