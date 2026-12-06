@@ -43,6 +43,7 @@
   };
 
   var panelCounter = 0;
+  var layoutFrame = null;
 
   function hostOf(input) {
     return input.closest('[data-suggest]');
@@ -154,6 +155,71 @@
     return a;
   }
 
+  // Il pannello e' assoluto sotto il campo: misurare il suo bordo reale
+  // include anche il distacco definito nel CSS. Il player e' fisso e
+  // puo' essere visibile anche in pausa o a coda terminata.
+  function fitPanel() {
+    if (!isOpen()) return;
+    var panel = state.panel;
+    var viewport = window.visualViewport;
+    var bottom = document.documentElement.clientHeight;
+    if (viewport) bottom = Math.min(bottom, viewport.offsetTop + viewport.height);
+
+    var player = document.getElementById('sticky-player');
+    if (player && player.getClientRects().length) {
+      var playerRect = player.getBoundingClientRect();
+      if (playerRect.height > 0) bottom = Math.min(bottom, playerRect.top);
+    }
+
+    var available = Math.max(0, Math.floor(bottom - panel.getBoundingClientRect().top - 12));
+    // Conserva entrambi i limiti originali di app.css.
+    var limit = 'min(70vh, 600px, ' + available + 'px)';
+    var changed = panel.style.maxHeight !== limit;
+    if (changed) panel.style.maxHeight = limit;
+
+    // In uno spazio estremamente ridotto (es. tastiera virtuale), il
+    // fondo sticky non deve occupare l'intera area dei suggerimenti.
+    // In quel solo caso la voce finale scorre insieme alle altre.
+    var all = panel.querySelector('.grz-suggest__all');
+    if (all) {
+      var row = panel.querySelector('.grz-suggest__item, .grz-suggest__empty');
+      var needed = all.offsetHeight + (row ? row.offsetHeight : 0) + 12;
+      var position = panel.clientHeight < needed ? 'static' : '';
+      if (all.style.position !== position) {
+        all.style.position = position;
+        changed = true;
+      }
+    }
+    if (changed && state.active >= 0) revealActive(state.options[state.active]);
+  }
+
+  function scheduleFit() {
+    if (!isOpen() || layoutFrame !== null) return;
+    layoutFrame = window.requestAnimationFrame(function () {
+      layoutFrame = null;
+      fitPanel();
+    });
+  }
+
+  // Scorri soltanto il pannello, non la pagina. La voce finale sticky
+  // puo' coprire una riga che scrollIntoView considera gia' visibile.
+  function revealActive(node) {
+    if (!node || !isOpen()) return;
+    var panel = state.panel;
+    var top = panel.getBoundingClientRect().top + panel.clientTop;
+    var bottom = top + panel.clientHeight;
+    var all = panel.querySelector('.grz-suggest__all');
+    if (all && all !== node && window.getComputedStyle(all).position === 'sticky') {
+      bottom = Math.min(bottom, all.getBoundingClientRect().top);
+    }
+    var rect = node.getBoundingClientRect();
+    if (rect.top < top || rect.height > bottom - top) {
+      panel.scrollTop += rect.top - top;
+    } else if (rect.bottom > bottom) {
+      panel.scrollTop += rect.bottom - bottom;
+    }
+  }
+
   function render(data, term) {
     var panel = state.panel;
     if (!panel) return;
@@ -216,6 +282,8 @@
     });
 
     panel.hidden = false;
+    panel.scrollTop = 0;
+    fitPanel();
     state.input.setAttribute('aria-expanded', 'true');
   }
 
@@ -241,7 +309,7 @@
     node.classList.add('is-active');
     node.setAttribute('aria-selected', 'true');
     state.input.setAttribute('aria-activedescendant', node.id);
-    if (node.scrollIntoView) node.scrollIntoView({ block: 'nearest' });
+    revealActive(node);
   }
 
   function request(input) {
@@ -296,6 +364,27 @@
 
   function isOpen() {
     return !!(state.panel && !state.panel.hidden && state.panel.isConnected);
+  }
+
+  // Listener unici, come quelli delegati gia' presenti: nessun bind
+  // aggiuntivo alla riapertura del pannello o alla navigazione SPA.
+  window.addEventListener('resize', scheduleFit);
+  window.addEventListener('scroll', function (e) {
+    if (state.panel && e.target instanceof Node && state.panel.contains(e.target)) return;
+    scheduleFit();
+  }, { capture: true, passive: true });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', scheduleFit);
+    window.visualViewport.addEventListener('scroll', scheduleFit);
+  }
+  // Il passaggio display:none/flex e le variazioni di altezza del
+  // player (anche safe area mobile) non richiedono modifiche ad app.js.
+  var stickyPlayer = document.getElementById('sticky-player');
+  if (stickyPlayer && 'ResizeObserver' in window) {
+    var playerObserver = new ResizeObserver(scheduleFit);
+    playerObserver.observe(stickyPlayer);
+  } else {
+    document.addEventListener('player:changed', scheduleFit);
   }
 
   // ---- Digitazione ----
