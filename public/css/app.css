@@ -2810,10 +2810,16 @@ body:has(#sticky-player[style*="flex"]) {
    sempre l'intera colonna e scorre insieme alla card. Con una bio
    lunga la colonna si allunga e il cover ritaglia i lati; il punto
    di ancoraggio in alto (center 20%) tiene i volti nell'inquadratura. */
+/* Sfumature della foto: verso il testo sulla colonna, in basso sulla
+   foto. Due maschere su due elementi annidati si moltiplicano, cioè
+   danno la stessa intersezione di mask-composite senza usarlo: con due
+   strati e mask-composite, Safari fino alla 15.x non mostrava la foto. */
 .artist-hero__photo-cell {
   position: relative;
   z-index: 1;
   min-width: 0;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 38%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 38%);
 }
 .artist-hero__photo {
   position: absolute;
@@ -2821,15 +2827,8 @@ body:has(#sticky-player[style*="flex"]) {
   background-size: cover;
   background-position: center 20%;
   background-repeat: no-repeat;
-  /* Sfumature: a sinistra verso il testo e in basso */
-  -webkit-mask-image:
-    linear-gradient(90deg, transparent 0%, #000 38%),
-    linear-gradient(0deg, transparent 0%, #000 22%);
-  -webkit-mask-composite: source-in;
-  mask-image:
-    linear-gradient(90deg, transparent 0%, #000 38%),
-    linear-gradient(0deg, transparent 0%, #000 22%);
-  mask-composite: intersect;
+  -webkit-mask-image: linear-gradient(0deg, transparent 0%, #000 22%);
+  mask-image: linear-gradient(0deg, transparent 0%, #000 22%);
 }
 .artist-hero__photo:not([style]) {
   display: none;
@@ -2958,17 +2957,18 @@ body:has(#sticky-player[style*="flex"]) {
     grid-template-columns: minmax(0, 1fr);
     min-height: 0;
   }
+  /* Foto sopra il testo: solo la sfumatura in basso */
   .artist-hero__photo-cell {
     order: -1;
+    -webkit-mask-image: none;
+    mask-image: none;
   }
   .artist-hero__photo {
     position: relative;
     inset: auto;
     height: 200px;
     -webkit-mask-image: linear-gradient(0deg, transparent 0%, #000 45%);
-    -webkit-mask-composite: source-over;
     mask-image: linear-gradient(0deg, transparent 0%, #000 45%);
-    mask-composite: add;
   }
   .artist-hero__content,
   .artist-hero:not(:has(.artist-hero__photo[style])) .artist-hero__content {
@@ -8838,7 +8838,7 @@ body.qp-docked .dash-playlist-row.is-player-paused {
      annidata): annidata dentro "> *" diventerebbe un selettore
      discendente che non corrisponde a nessun elemento. */
   .grz-album > .row > .album-detail-sidebar .album-desc-text {
-    font-size: clamp(0.98rem, 0.725rem 0.4cqi, 1rem);
+    font-size: clamp(0.98rem, 0.725rem + 0.4cqi, 1rem);
   }
 }
 
@@ -10935,13 +10935,21 @@ html[data-bs-theme="light"] .grz-cover__empty .grz-vinyl {
   margin: 0;
 }
 /* Cinque righe visibili (immagine 40 + padding 16 + filo 1), le altre
-   scorrono. Stesso comportamento dell'elenco "Compiono gli anni". */
+   scorrono. Stesso comportamento dell'elenco "Compiono gli anni".
+   Barra di scorrimento nascosta: su macOS è sovrapposta al contenuto e
+   copriva la colonna dei conteggi, allineata al bordo destro. Lo
+   scorrimento resta segnalato dalle frecce dell'intestazione e dalla
+   sfumatura in basso (.has-more); rotellina, trackpad, tocco e
+   tastiera funzionano come prima. */
 .grz-listening__list {
   max-height: calc(5 * 57px);
   overflow-y: auto;
   overscroll-behavior: contain;
   scroll-snap-type: y proximity;
-  scrollbar-width: thin;
+  scrollbar-width: none;
+}
+.grz-listening__list::-webkit-scrollbar {
+  display: none;
 }
 .grz-listening__list:focus-visible {
   outline: 2px solid var(--grz-accent);
@@ -10953,4 +10961,234 @@ html[data-bs-theme="light"] .grz-cover__empty .grz-vinyl {
 .grz-listening__list.has-more {
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+}
+
+/* ============================================================
+   RIPIEGO PER I BROWSER SENZA CONTAINER QUERY
+   Safari e iOS fino alla 15.x non leggono @container: la griglia
+   dell'Archivio restava alla regola base del telefono (2 colonne)
+   e Panoramica e scheda disco non si adattavano allo spazio.
+   Qui le stesse soglie sono convertite in larghezza della finestra:
+   spazio della pagina = finestra − margini di .container-fluid in
+   header.php (16 px per lato sotto 768, 24 fino a 991, 48 da 992)
+   − 360 px con la coda fissata (body.qp-docked, solo da 1200).
+   Esempio: 6 colonne dell'Archivio da 960 px di spazio, cioè
+   finestra da 1056 px, o da 1416 px con la coda fissata.
+   I browser che supportano le container query ignorano il blocco.
+   Se cambiano i margini della pagina o una soglia @container,
+   va aggiornata anche la soglia corrispondente qui sotto.
+   ============================================================ */
+@supports not (container-type: inline-size) {
+  /* Archivio, vista griglia: 3, 4, 6, 8 e 12 colonne da 474, 636,
+     960, 1284 e 1932 px di spazio (vedi .grz-archive-grid). */
+  @media (min-width: 506px) {
+    body:not(.qp-docked) .grz-archive-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+  @media (min-width: 668px) {
+    body:not(.qp-docked) .grz-archive-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+  @media (min-width: 1056px) {
+    body:not(.qp-docked) .grz-archive-grid {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+  }
+  @media (min-width: 1380px) {
+    body:not(.qp-docked) .grz-archive-grid {
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+    }
+  }
+  @media (min-width: 2028px) {
+    body:not(.qp-docked) .grz-archive-grid {
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+    }
+  }
+  /* Coda fissata (solo da 1200 px): almeno 744 px di spazio */
+  body.qp-docked .grz-archive-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  @media (min-width: 1416px) {
+    body.qp-docked .grz-archive-grid {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+  }
+  @media (min-width: 1740px) {
+    body.qp-docked .grz-archive-grid {
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+    }
+  }
+  @media (min-width: 2388px) {
+    body.qp-docked .grz-archive-grid {
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+    }
+  }
+
+  /* Panoramica (.grz-dash). Soglie di spazio: 1000, 1400, 900, 860,
+     600 e 560 px. */
+  @media (max-width: 1095.98px) {
+    body:not(.qp-docked) .grz-dash .grz-dash-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    body:not(.qp-docked) .grz-dash .grz-dash-sidebar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+    }
+  }
+  @media (min-width: 1096px) {
+    body:not(.qp-docked) .grz-dash .grz-dash-grid {
+      grid-template-columns: minmax(0, 1fr) 300px;
+    }
+  }
+  @media (max-width: 1455.98px) {
+    body.qp-docked .grz-dash .grz-dash-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    body.qp-docked .grz-dash .grz-dash-sidebar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+    }
+  }
+  @media (min-width: 1456px) {
+    body.qp-docked .grz-dash .grz-dash-grid {
+      grid-template-columns: minmax(0, 1fr) 300px;
+    }
+  }
+  @media (min-width: 1496px) {
+    body:not(.qp-docked) .grz-dash .grz-rail__item {
+      width: 190px;
+    }
+  }
+  @media (min-width: 1856px) {
+    body.qp-docked .grz-dash .grz-rail__item {
+      width: 190px;
+    }
+  }
+  /* Sotto 900 px di spazio. Tra 992 e 995 px di finestra il margine passa
+     da 24 a 48 px per lato e lo spazio torna sotto 900. */
+  @media (max-width: 947.98px), (min-width: 992px) and (max-width: 995.98px) {
+    body:not(.qp-docked) .grz-dash .grz-comp {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    body:not(.qp-docked) .grz-dash .grz-comp__panel:first-child {
+      grid-column: 1 / -1;
+    }
+    body:not(.qp-docked) .grz-dash .grz-shelf {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    body:not(.qp-docked) .grz-dash .grz-anniv__list {
+      flex: none;
+      max-height: 340px;
+    }
+    body:not(.qp-docked) .grz-dash .grz-comp--two .grz-comp__panel:first-child {
+      grid-column: auto;
+    }
+  }
+  @media (max-width: 1355.98px) {
+    body.qp-docked .grz-dash .grz-comp {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    body.qp-docked .grz-dash .grz-comp__panel:first-child {
+      grid-column: 1 / -1;
+    }
+    body.qp-docked .grz-dash .grz-shelf {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    body.qp-docked .grz-dash .grz-anniv__list {
+      flex: none;
+      max-height: 340px;
+    }
+    body.qp-docked .grz-dash .grz-comp--two .grz-comp__panel:first-child {
+      grid-column: auto;
+    }
+  }
+  @media (max-width: 907.98px) {
+    body:not(.qp-docked) .grz-dash .grz-likes__grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (max-width: 1315.98px) {
+    body.qp-docked .grz-dash .grz-likes__grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  /* Due schede e mezza nelle file: 40% dello spazio (40cqi) */
+  @media (max-width: 631.98px) {
+    body:not(.qp-docked) .grz-dash .grz-rail__item {
+      width: calc((100vw - 32px) * 0.4);
+    }
+    body:not(.qp-docked) .grz-dash .grz-rail__track {
+      gap: 10px;
+    }
+  }
+  @media (max-width: 591.98px) {
+    body:not(.qp-docked) .grz-dash .grz-comp {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    body:not(.qp-docked) .grz-dash .grz-daypick {
+      flex-direction: column;
+      gap: 16px;
+      padding: 16px;
+    }
+    body:not(.qp-docked) .grz-dash .grz-daypick__cover {
+      width: 100%;
+    }
+    body:not(.qp-docked) .grz-dash .grz-daypick::after {
+      background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, var(--bs-body-bg) 60%);
+    }
+  }
+
+  /* Scheda disco (.grz-album): spazio tra 700 e 1099 px. */
+  @media (min-width: 732px) and (max-width: 1195.98px) {
+    body:not(.qp-docked) .grz-album > .row > .album-detail-main {
+      flex: 0 0 100%;
+      width: 100%;
+      max-width: 100%;
+      order: 1;
+    }
+    body:not(.qp-docked) .grz-album > .row > .album-detail-sidebar {
+      flex: 0 0 100%;
+      width: 100%;
+      max-width: 100%;
+      order: 2;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 16px;
+      align-items: start;
+    }
+    body:not(.qp-docked) .grz-album > .row > .album-detail-sidebar > * {
+      margin-bottom: 0 !important;
+    }
+    body:not(.qp-docked) .grz-album > .row > .album-detail-sidebar .album-desc-text {
+      font-size: clamp(0.98rem, 0.725rem + 0.4vw, 1rem);
+    }
+  }
+  @media (max-width: 1555.98px) {
+    body.qp-docked .grz-album > .row > .album-detail-main {
+      flex: 0 0 100%;
+      width: 100%;
+      max-width: 100%;
+      order: 1;
+    }
+    body.qp-docked .grz-album > .row > .album-detail-sidebar {
+      flex: 0 0 100%;
+      width: 100%;
+      max-width: 100%;
+      order: 2;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 16px;
+      align-items: start;
+    }
+    body.qp-docked .grz-album > .row > .album-detail-sidebar > * {
+      margin-bottom: 0 !important;
+    }
+    body.qp-docked .grz-album > .row > .album-detail-sidebar .album-desc-text {
+      font-size: clamp(0.98rem, 0.725rem + 0.4vw, 1rem);
+    }
+  }
 }
