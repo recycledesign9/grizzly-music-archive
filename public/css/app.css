@@ -10767,3 +10767,190 @@ html[data-bs-theme="light"] .grz-cover__empty .grz-vinyl {
     transition: none;
   }
 }
+
+/* ============================================================
+   TRACKLIST — colonna durata / ascolti
+   Una sola cella a destra del titolo. La lista #tracklistPlayer porta
+   data-column="duration" (predefinito) o "plays", scelto dal menu della
+   tracklist: cambia solo il contenuto della cella, non la riga.
+   Desktop: icona cuffie + numero, trattino per le tracce mai ascoltate.
+   Mobile: "31 ascolti" / "Mai ascoltata" per esteso sotto il titolo.
+   ============================================================ */
+#tracklistPlayer .grz-stat-plays {
+  display: none;
+}
+#tracklistPlayer[data-column="plays"] .grz-stat-dur {
+  display: none;
+}
+#tracklistPlayer[data-column="plays"] .grz-stat-plays {
+  display: inline;
+}
+/* Senza durata la cella resta vuota in modalità durata: non occupa spazio */
+#tracklistPlayer:not([data-column="plays"]) .grz-track-stat--nodur {
+  display: none !important;
+}
+#tracklistPlayer .grz-plays-on[hidden],
+#tracklistPlayer .grz-plays-off[hidden] {
+  display: none !important;
+}
+#tracklistPlayer .grz-plays-on .bi {
+  margin-right: 4px;
+  font-size: 0.85em;
+  color: var(--bs-tertiary-color);
+}
+#tracklistPlayer .grz-plays-dash {
+  color: var(--bs-tertiary-color);
+}
+/* Desktop: la parola resta per i lettori di schermo ma non si vede */
+#tracklistPlayer .grz-plays-word {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+@media (max-width: 767.98px) {
+  #tracklistPlayer .grz-plays-word {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip: auto;
+  }
+  #tracklistPlayer .grz-plays-on .bi,
+  #tracklistPlayer .grz-plays-dash {
+    display: none;
+  }
+  #tracklistPlayer .grz-plays-off .grz-plays-word {
+    color: var(--bs-tertiary-color);
+  }
+}
+
+/* Traccia senza audio e mai ascoltata: in modalità ascolti la cella
+   resta vuota. Non è "mai ascoltata" per scelta, non si può ascoltare:
+   su desktop lo dice "nessun audio", su telefono l'assenza del play.
+   Con ascolti precedenti alla rimozione del file il numero resta.
+   :has() segue anche la rimozione dell'audio senza ricaricare. */
+#tracklistPlayer[data-column="plays"] .track-item:has(.grz-no-audio) .grz-stat-plays[data-play-count="0"] {
+  display: none;
+}
+
+/* "nessun audio" occupa esattamente lo spazio dei pulsanti play + coda
+   (36px + 6px + 36px): la colonna durata/ascolti finisce alla stessa
+   altezza in tutte le righe. Solo desktop: su telefono la scritta è
+   nascosta (d-none) e la colonna sta sotto il titolo. */
+@media (min-width: 768px) {
+  #tracklistPlayer .grz-no-audio {
+    display: inline-block !important;
+    width: calc(2 * 36px + 6px);
+    font-size: 0.75rem;
+    text-align: center;
+    white-space: nowrap;
+  }
+}
+
+/* Voci "Mostra durata / Mostra ascolti": spunta ambra sulla voce attiva,
+   spazio riservato sull'altra perché i testi restino allineati. */
+.grz-col-opt .grz-col-check {
+  color: var(--grz-accent, #f5b400);
+}
+.grz-col-opt[aria-pressed="false"] .grz-col-check {
+  visibility: hidden;
+}
+
+/* ============================================================
+   PANORAMICA — I tuoi ascolti
+   Riusa intestazione delle bande, conteggi della testata
+   (.grz-statband__counts) e classifiche di Statistiche (.grz-ranklist).
+   Qui: griglia a due colonne e righe con immagine. Foto artista e
+   copertina hanno la stessa misura, quindi le righe delle due colonne
+   hanno la stessa altezza con una o due righe di testo. Ogni
+   classifica mostra cinque righe e scorre al suo interno.
+   ============================================================ */
+.grz-comp--two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@container grzdash (max-width: 899.98px) {
+  /* In Statistiche il primo pannello va a tutta larghezza: qui no */
+  .grz-comp--two .grz-comp__panel:first-child {
+    grid-column: auto;
+  }
+}
+@container grzdash (max-width: 559.98px) {
+  .grz-comp--two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.grz-listening .grz-ranklist__row {
+  align-items: center;
+  padding: 8px 0;
+}
+.grz-listening__img {
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  border-radius: 4px;
+  object-fit: cover;
+  background: var(--bs-tertiary-bg);
+}
+.grz-listening__img--artist {
+  border-radius: 50%;
+}
+/* Artista senza foto: stesso segnaposto dei risultati di ricerca */
+.grz-listening__img--empty {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--bs-secondary-color);
+  font-size: 1.1rem;
+}
+.grz-listening__text {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.grz-listening__artist {
+  font-size: 0.75rem;
+  line-height: 1.25;
+  color: var(--grz-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Intestazione del pannello: titolo e frecce di scorrimento. Altezza
+   minima pari ai pulsanti, così le due colonne partono alla stessa
+   quota anche quando una delle due non ha frecce. */
+.grz-listening__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+  margin-bottom: 6px;
+}
+.grz-listening__head .grz-comp__title {
+  margin: 0;
+}
+/* Cinque righe visibili (immagine 40 + padding 16 + filo 1), le altre
+   scorrono. Stesso comportamento dell'elenco "Compiono gli anni". */
+.grz-listening__list {
+  max-height: calc(5 * 57px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-snap-type: y proximity;
+  scrollbar-width: thin;
+}
+.grz-listening__list:focus-visible {
+  outline: 2px solid var(--grz-accent);
+  outline-offset: 2px;
+}
+.grz-listening__list li {
+  scroll-snap-align: start;
+}
+.grz-listening__list.has-more {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+}

@@ -114,15 +114,15 @@ const Player = (function () {
     panel.classList.toggle('is-ended', value);
   }
 
-  // Cronologia ascolti: registra una traccia dopo 10 secondi reali
-  // di riproduzione. Per tracce piu' corte di 10 secondi basta meta'
-  // durata. I seek non vengono sommati al tempo ascoltato.
+  // Un solo tracker: cronologia a 10s (o meta' durata), riproduzioni
+  // a meta' durata o 240s, con stati di invio indipendenti.
   const HISTORY_LISTEN_SECONDS = 10;
-  let listenState = { id: null, heard: 0, last: null, sent: false };
+  const PLAY_LISTEN_SECONDS = 240;
+  let listenState = { id: null, heard: 0, last: null, sent: false, playHeard: 0, playSent: false };
 
   function resetListenState() {
     const t = playlist[cursor];
-    listenState = { id: t ? t.id : null, heard: 0, last: null, sent: false };
+    listenState = { id: t ? t.id : null, heard: 0, last: null, sent: false, playHeard: 0, playSent: false };
   }
 
   function recordListen(track) {
@@ -148,25 +148,85 @@ const Player = (function () {
       });
   }
 
+  function recordPlay(track) {
+    const body = new FormData();
+    body.append('track_id', String(track.id));
+    fetch(BASE_URL + '/index.php?route=media/play-add', {
+      method: 'POST',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      body: body
+    })
+      .then(function (response) { return response.ok ? response.json() : null; })
+      .then(function (data) {
+        if (!data || !data.ok) return;
+        const count = Number(data.play_count);
+        if (!Number.isSafeInteger(count) || count < 0) return;
+        // Aggiorna la cella ascolti della scheda visibile, senza ricaricare
+        // il player. Vale in entrambe le modalità della colonna: se ora si
+        // vede la durata, il numero è già aggiornato al passaggio.
+        document.querySelectorAll('#tracklistPlayer .track-item').forEach(function (row) {
+          if (String(row.dataset.trackId) !== String(track.id)) return;
+          const cell = row.querySelector('.grz-stat-plays[data-play-count]');
+          if (!cell) return;
+          const total = Math.max(Number(cell.dataset.playCount) || 0, count);
+          cell.dataset.playCount = String(total);
+          const on = cell.querySelector('.grz-plays-on');
+          const off = cell.querySelector('.grz-plays-off');
+          const num = cell.querySelector('.grz-plays-num');
+          const word = on ? on.querySelector('.grz-plays-word') : null;
+          if (num) num.textContent = String(total);
+          if (word) word.textContent = total === 1 ? ' ascolto' : ' ascolti';
+          if (on) on.hidden = total === 0;
+          if (off) off.hidden = total > 0;
+          cell.title = total > 0
+            ? total + (total === 1 ? ' ascolto' : ' ascolti')
+            : 'Mai ascoltata';
+        });
+        document.dispatchEvent(new CustomEvent('player:played', {
+          detail: { track: Object.assign({}, track), play_count: count }
+        }));
+      })
+      .catch(function () {
+        // Nessun retry automatico: il server potrebbe aver gia' salvato l'evento.
+      });
+  }
+
+  function reopenCountedPlay() {
+    if (!listenEnded && listenState.playSent && audio.currentTime < 1) {
+      listenState.playSent = false;
+      listenState.playHeard = 0;
+      listenState.last = null;
+    }
+  }
+
   function trackListenProgress() {
     const t = playlist[cursor];
-    if (!t || !t.id || listenState.sent) return;
+    if (!t || !t.id || listenEnded) return;
     if (listenState.id !== t.id) resetListenState();
 
     const now = audio.currentTime;
+    // Repeat nativo: il ritorno a inizio brano puo' arrivare via timeupdate.
+    if (listenState.last !== null && now < listenState.last) reopenCountedPlay();
     if (listenState.last !== null && !audio.paused && !audio.seeking) {
       const step = now - listenState.last;
-      if (step > 0 && step < 5) listenState.heard += step;
+      if (step > 0 && step < 5) {
+        if (!listenState.sent) listenState.heard += step;
+        if (!listenState.playSent) listenState.playHeard += step;
+      }
     }
-    listenState.last = now;
+    listenState.last = audio.seeking ? null : now;
 
     const duration = audio.duration;
     if (!duration || !isFinite(duration) || duration <= 0) return;
 
     const needed = Math.min(HISTORY_LISTEN_SECONDS, duration / 2);
-    if (listenState.heard >= needed) {
+    if (!listenState.sent && listenState.heard >= needed) {
       listenState.sent = true;
       recordListen(t);
+    }
+    if (!listenState.playSent && listenState.playHeard >= Math.min(PLAY_LISTEN_SECONDS, duration / 2)) {
+      listenState.playSent = true;
+      recordPlay(t);
     }
   }
 
@@ -195,7 +255,18 @@ const Player = (function () {
   // ("playlist:ID" o "album:ID"); una lista senza attributo mantiene
   // il comportamento precedente (confronto sul solo id traccia).
   // -------------------------------------------------------
+  // La provenienza di una voce accodata non è quella della coda iniziale.
+  function fromHistory(t) { return !!(t && t.queueOrigin === 'history'); }
+  function fromAlbumQueue(t) { return !!(t && t.queueOrigin === 'album'); }
+  function independentSource(t) { return fromHistory(t) || fromAlbumQueue(t); }
+
   function currentContext() {
+    const t = playlist[cursor];
+    if (fromHistory(t)) return 'history';
+    // Se l'accodamento viene da un altro disco (o da una coda playlist/mix),
+    // la riga del suo disco è attiva, ma non è stato caricato l'intero album.
+    if (fromAlbumQueue(t) && (albumMeta.playlistId || !albumMeta.id ||
+      String(t.albumId) !== String(albumMeta.id))) return 'album-queue';
     if (albumMeta.playlistId) return 'playlist:' + albumMeta.playlistId;
     if (albumMeta.id) return 'album:' + albumMeta.id;
     return '';
@@ -204,10 +275,25 @@ const Player = (function () {
   function rowInContext(li) {
     const host = li.closest('[data-player-context]');
     if (!host) return true;
-    return host.dataset.playerContext === currentContext();
+    // Brano della cronologia: la riga e' gia' stata riconosciuta per id
+    // traccia, e un id appartiene a un solo disco. Se la lista e' una
+    // tracklist di disco, e' quella del suo disco. Non serve albumId,
+    // che manca alle tracce arrivate da una playlist (album_id).
+    if (fromHistory(playlist[cursor])) {
+      return (host.dataset.playerContext || '').indexOf('album:') === 0;
+    }
+    const context = currentContext();
+    if (context === 'album-queue') {
+      const t = playlist[cursor];
+      return !!t.albumId && host.dataset.playerContext === 'album:' + t.albumId;
+    }
+    return host.dataset.playerContext === context;
   }
 
   function elsewhereLabel() {
+    // Un brano della cronologia suona come brano del suo disco:
+    // nelle altre liste vale la stessa etichetta del disco.
+    if (independentSource(playlist[cursor])) return 'in ascolto dal disco';
     if (albumMeta.playlistId) {
       const nameEl = document.getElementById('sp-context-name');
       const name = nameEl ? nameEl.textContent.trim() : '';
@@ -337,9 +423,28 @@ const Player = (function () {
     });
   }
 
+  function syncSourceContext(t) {
+    const ctx = document.getElementById('sp-context');
+    const name = document.getElementById('sp-context-name');
+    if (!ctx || !name) return;
+    // Una voce accodata dal disco o dalla cronologia non proviene da
+    // playlist/mix. Ripristina la sorgente originale sulle altre voci.
+    if (independentSource(t)) {
+      if (!albumMeta.detachedContext) {
+        albumMeta.detachedContext = { display: ctx.style.display, name: name.textContent };
+      }
+      ctx.style.display = 'none';
+    } else if (albumMeta.detachedContext) {
+      name.textContent = albumMeta.detachedContext.name;
+      ctx.style.display = albumMeta.detachedContext.display;
+      delete albumMeta.detachedContext;
+    }
+  }
+
   // Barra del player: traccia corrente (titolo, artista, copertina,
   // link al disco o alla playlist, titolo della scheda del browser)
   function showTrackInBar(t) {
+    syncSourceContext(t);
     trackEl.textContent = t.position + '. ' + t.title;
     // Artista per traccia (playlist multi-artista) con fallback
     // sull'artista dell'album — stesso pattern già usato per la cover.
@@ -350,7 +455,7 @@ const Player = (function () {
 
     const coverLink = document.getElementById('sp-cover-link');
     if (coverLink) {
-      if (albumMeta.playlistId) {
+      if (albumMeta.playlistId && !independentSource(t)) {
         coverLink.href = BASE_URL + '/index.php?route=playlists/detail/' + albumMeta.playlistId;
         coverLink.title = 'Vai alla playlist';
       } else if (t.albumId) {
@@ -359,9 +464,11 @@ const Player = (function () {
         // ha avviato il player — il link deve portare al SUO disco.
         coverLink.href = BASE_URL + '/index.php?route=albums/detail/' + t.albumId;
         coverLink.title = 'Vai al disco';
-      } else if (albumMeta.id) {
+      } else if (albumMeta.id && !fromHistory(t)) {
         coverLink.href = BASE_URL + '/index.php?route=albums/detail/' + albumMeta.id;
         coverLink.title = 'Vai al disco';
+      } else {
+        coverLink.removeAttribute('href');
       }
     }
   }
@@ -437,7 +544,13 @@ const Player = (function () {
             + '<span class="bar"></span><span class="bar"></span><span class="bar"></span>'
             + '</span>';
         }
-        if (btn) { btn.innerHTML = '<i class="bi bi-pause-fill"></i>'; btn.title = 'Pausa'; }
+        // refreshUI può essere chiamato anche in pausa (navigazione SPA).
+        const playingIcon = li.querySelector('.track-playing-icon');
+        if (playingIcon) playingIcon.classList.toggle('paused', audio.paused);
+        if (btn) {
+          btn.innerHTML = audio.paused ? '<i class="bi bi-play-fill"></i>' : '<i class="bi bi-pause-fill"></i>';
+          btn.title = audio.paused ? 'Ascolta' : 'Pausa';
+        }
       } else {
         if (btn) { btn.innerHTML = '<i class="bi bi-play-fill"></i>'; btn.title = 'Ascolta'; }
       }
@@ -505,7 +618,7 @@ const Player = (function () {
     window.__PlaylistState.tracks = playlist.slice();
     window.__PlaylistState.cursor = cursor;
     // Se è un album (non playlist) nascondi il contesto playlist nel player
-    if (albumData.id && !albumData.playlistId) {
+    if ((albumData.id && !albumData.playlistId) || fromHistory(playlist[cursor])) {
       if (window.PlaylistPlayer && typeof window.PlaylistPlayer.clearContext === 'function') {
         window.PlaylistPlayer.clearContext();
       }
@@ -542,6 +655,7 @@ const Player = (function () {
     // updateUI() deve evidenziare subito la riga.
     setEnded(false);
     resetListenState();
+    syncSourceContext(t);
     audio.src = t.src;
     audio.load();
     // Il righello si ricostruisce su loadedmetadata con la nuova durata
@@ -590,7 +704,7 @@ const Player = (function () {
     // come un load a traccia singola: il brano parte subito
     if (!playlist.length || cursor === -1 || listenEnded) {
       load({
-        id: track.albumId || null,
+        id: fromHistory(track) ? null : (track.albumId || null),
         cover: track.cover || '',
         artist: track.artist || '',
         tracks: [track]
@@ -606,9 +720,11 @@ const Player = (function () {
       // corrente, che quindi resta la stessa e non si interrompe.
       const moved = playlist.splice(existing, 1)[0];
       cursor -= 1;
-      playlist.push(moved);
+      playlist.push(fromHistory(track)
+        ? Object.assign({}, moved, { queueOrigin: 'history' })
+        : (fromAlbumQueue(track) ? Object.assign({}, moved, track) : moved));
     } else {
-      playlist.push(track);
+      playlist.push(Object.assign({}, track));
     }
 
     // Sincronizza stato globale (stessa disciplina di setPlaylist)
@@ -619,6 +735,59 @@ const Player = (function () {
 
     notifyChange();
     return 'queued';
+  }
+
+  // Riproduce subito una traccia scelta dalla cronologia degli ascolti,
+  // senza far tornare indietro la coda. La traccia va subito dopo quella
+  // corrente e parte; gli altri brani restano nel loro ordine.
+  //  - player fermo, coda vuota o coda finita: come enqueue(), il brano
+  //    parte da solo;
+  //  - già in coda (tra i già ascoltati o tra i successivi): esce dalla
+  //    sua posizione, così ogni id resta in coda una sola volta, e
+  //    conserva la sua provenienza. Un brano del disco o della playlist
+  //    in ascolto resta di quel disco o di quella playlist: contesto,
+  //    pulsante "Riproduci album" ed evidenziazione non cambiano. Solo un
+  //    brano che entra da fuori è marcato come cronologia;
+  //  - traccia corrente: nessuna operazione (niente riavvio, il
+  //    conteggio dell'ascolto in corso resta valido).
+  // L'avvio passa da playAt(), come ogni altro cambio di traccia.
+  //
+  // Ritorna: 'playing' | 'current' | 'invalid'
+  function playNow(track) {
+    if (!track || !track.src || !track.id) return 'invalid';
+
+    if (!playlist.length || cursor === -1 || listenEnded) {
+      enqueue(track);
+      return 'playing';
+    }
+
+    const existing = playlist.findIndex(t => t && t.id === track.id);
+    if (existing === cursor) return 'current';
+
+    let item;
+    if (existing !== -1) {
+      const moved = playlist.splice(existing, 1)[0];
+      // La traccia tolta stava prima della corrente: il cursore scala di
+      // uno e continua a indicare la stessa traccia.
+      if (existing < cursor) cursor -= 1;
+      item = moved.src ? moved : Object.assign({}, moved, { src: track.src });
+    } else {
+      item = Object.assign({}, track);
+    }
+
+    playlist.splice(cursor + 1, 0, item);
+
+    // Sincronizza stato globale (stessa disciplina di setPlaylist)
+    if (window.__PlaylistState) {
+      window.__PlaylistState.tracks = playlist.slice();
+    }
+
+    playAt(cursor + 1);
+
+    if (window.__PlaylistState) {
+      window.__PlaylistState.cursor = cursor;
+    }
+    return 'playing';
   }
 
   // Riempimento barre seek e volume con gradiente inline
@@ -871,6 +1040,8 @@ const Player = (function () {
     trackListenProgress();
   });
   audio.addEventListener('seeking', () => {
+    // Solo un ritorno sotto 1s, dopo un ascolto valido, riapre il conteggio.
+    reopenCountedPlay();
     listenState.last = null;
   });
   audio.addEventListener('loadedmetadata', () => {
@@ -1041,13 +1212,16 @@ const Player = (function () {
     load,
     playTrack,
     enqueue,
+    playNow,
     refreshUI: updateUI,
     currentSrc: () => audio.src,
     currentIndex: () => cursor,
     // A ascolto concluso nessuna traccia è "corrente" per le pagine
     // (pulsante hero, Instant Mix, playlist): restituisce null.
     currentTrackId: () => (!listenEnded && playlist[cursor] ? playlist[cursor].id : null),
-    // Contesto caricato: "playlist:ID", "album:ID" oppure '' se fermo.
+    // Contesto caricato: "playlist:ID", "album:ID" oppure '' se fermo o
+    // Instant Mix. "history" e "album-queue" sono contesti interni per
+    // voci accodate indipendentemente: non sono etichette dell'interfaccia.
     // A coda finita nessun contesto è attivo: la coda resta in memoria,
     // ma le pagine devono offrire "Riproduci" e non "Riprendi". Il
     // contesto interno (albumMeta) non viene toccato e torna valido
@@ -1087,7 +1261,17 @@ const Player = (function () {
 
       const currentId = playlist[cursor] ? playlist[cursor].id : null;
 
-      playlist = newList;
+      // Un riordino o un refresh conserva la provenienza delle voci
+      // ancora presenti, anche quando il server restituisce nuovi oggetti.
+      const origins = new Map(playlist.filter(independentSource).map(t => [t.id, t]));
+      playlist = newList.map(t => {
+        const previous = t && origins.get(t.id);
+        if (!previous) return t;
+        if (fromAlbumQueue(previous)) {
+          return Object.assign({}, t, { queueOrigin: 'album', albumId: previous.albumId });
+        }
+        return Object.assign({}, t, { queueOrigin: 'history' });
+      });
 
       if (currentId !== null) {
         const newIdx = playlist.findIndex(t => t && t.id === currentId);
@@ -1181,6 +1365,35 @@ document.addEventListener('click', function (e) {
 }, true);
 
 // -------------------------------------------------------
+// Colonna della tracklist: durata o ascolti
+// Le voci "Mostra durata" / "Mostra ascolti" del menu della tracklist
+// (detail.php) cambiano data-column sulla lista e salvano la scelta nel
+// cookie grz_tracklist_column, che AlbumController rilegge: la scheda
+// successiva arriva già nella modalità scelta, anche via SPA. Gestore
+// delegato registrato una sola volta: vale anche dopo la navigazione.
+// -------------------------------------------------------
+document.addEventListener('click', function (e) {
+  var opt = e.target.closest ? e.target.closest('[data-tracklist-column]') : null;
+  if (!opt) return;
+  var mode = opt.dataset.tracklistColumn === 'plays' ? 'plays' : 'duration';
+
+  var list = document.getElementById('tracklistPlayer');
+  if (list) list.dataset.column = mode;
+
+  document.querySelectorAll('[data-tracklist-column]').forEach(function (b) {
+    b.setAttribute('aria-pressed', b.dataset.tracklistColumn === mode ? 'true' : 'false');
+  });
+
+  // Stesso percorso dei cookie dell'Archivio (BASE_URL con "/" finale)
+  var path = '/';
+  try {
+    path = new URL(BASE_URL || '/', location.href).pathname.replace(/\/?$/, '/');
+  } catch (err) { /* path di ripiego */ }
+  document.cookie = 'grz_tracklist_column=' + mode +
+    '; path=' + path + '; max-age=31536000; SameSite=Lax';
+});
+
+// -------------------------------------------------------
 // Audio players sulla tracklist (mini pulsanti play)
 // Chiamato sia all'avvio che dopo ogni navigazione SPA
 // -------------------------------------------------------
@@ -1207,8 +1420,11 @@ function initTracklistPlayers() {
       // Toggle play/pausa solo se la traccia è già in ascolto E il
       // contesto caricato è questo album. Se lo stesso brano suona da
       // una playlist, il clic avvia l'album da questa traccia.
+      const current = typeof Player.currentTrack === 'function' ? Player.currentTrack() : null;
+      const context = typeof Player.context === 'function' ? Player.context() : '';
       const sameContext = (typeof Player.context !== 'function') ||
-        Player.context() === 'album:' + window.__album.id;
+        context === 'album:' + window.__album.id ||
+        ((context === 'history' || context === 'album-queue') && current && current.id === trackId);
       // A coda finita il clic sulla riga avvia proprio quel brano (load):
       // riprendere l'audio fermo farebbe ripartire la coda dall'inizio.
       const ended = typeof Player.isEnded === 'function' && Player.isEnded();

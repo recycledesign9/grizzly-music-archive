@@ -3,7 +3,8 @@
    Pannello coda di riproduzione del player nativo (sticky player).
 
    Costruito interamente sopra l'API pubblica di Player (app.js):
-   getPlaylist(), setPlaylist(), currentIndex(), playTrack().
+   getPlaylist(), setPlaylist(), currentIndex(), playTrack(),
+   enqueue(), playNow().
    Non tocca gli internals del Player.
 
    Funzioni:
@@ -296,33 +297,30 @@
       add.addEventListener('click', function (e) {
         e.preventDefault();
         e.stopPropagation();
-        Player.enqueue(Object.assign({}, t));
+        Player.enqueue(Object.assign({}, t, { queueOrigin: 'history' }));
       });
       li.appendChild(add);
 
-      const playOrQueue = function () {
-        const list = Player.getPlaylist();
-        const exists = list.some(function (item) { return item && item.id === t.id; });
-        if (exists) {
-          Player.playTrack(t.id);
-        } else {
-          Player.enqueue(Object.assign({}, t));
-        }
+      // Clic sulla riga: il brano parte subito, inserito dopo quello in
+      // ascolto. La coda non torna indietro e gli altri brani restano
+      // nel loro ordine (Player.playNow in app.js).
+      const playNow = function () {
+        Player.playNow(Object.assign({}, t, { queueOrigin: 'history' }));
       };
 
       li.tabIndex = 0;
       li.setAttribute('role', 'button');
-      li.setAttribute('aria-label', 'Riproduci o accoda ' + (t.title || 'traccia'));
+      li.setAttribute('aria-label', 'Riproduci ' + (t.title || 'traccia'));
       li.addEventListener('click', function (e) {
         if (e.target.closest('.qp-requeue')) return;
         e.stopPropagation();
-        playOrQueue();
+        playNow();
       });
       li.addEventListener('keydown', function (e) {
         if (e.target !== li) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          playOrQueue();
+          playNow();
         }
       });
     }

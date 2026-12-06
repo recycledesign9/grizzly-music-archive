@@ -21,6 +21,32 @@ class Track
         return $stmt->fetchAll();
     }
 
+    /** Conteggi per la scheda disco: una query, indipendente dai file audio. */
+    public function getPlayCountsByAlbum(int $albumId): array
+    {
+        try {
+            $stmt = $this->db->prepare("
+                SELECT p.track_id, COUNT(*) AS play_count
+                FROM tracks t
+                JOIN track_plays p ON p.track_id = t.id
+                WHERE t.album_id = :album_id
+                GROUP BY p.track_id
+            ");
+            $stmt->execute([':album_id' => $albumId]);
+        } catch (PDOException $e) {
+            // Installazione non ancora migrata: la scheda resta consultabile.
+            if ((int)($e->errorInfo[1] ?? 0) === 1146) {
+                return [];
+            }
+            throw $e;
+        }
+        $counts = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $counts[(int)$row['track_id']] = (int)$row['play_count'];
+        }
+        return $counts;
+    }
+
     public function saveTracklist(int $albumId, array $tracks): void
     {
         $ownTransaction = !$this->db->inTransaction();

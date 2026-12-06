@@ -877,6 +877,11 @@ class ArchiveTransfer
                 $this->db->exec('DELETE FROM `listening_history`');
             }
 
+            // Anche i conteggi sono locali: non trasferire ID del vecchio archivio.
+            if ($this->tableExists('track_plays')) {
+                $this->db->exec('DELETE FROM `track_plays`');
+            }
+
             foreach (self::TABLES as $table) {
                 // Tabella assente su questo DB (non ancora migrato):
                 // la si salta senza far fallire l'intero import

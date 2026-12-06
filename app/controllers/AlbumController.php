@@ -268,6 +268,13 @@ class AlbumController
       return;
     }
     $tracks     = $this->trackModel->getByAlbum($id);
+    $playCounts = $this->trackModel->getPlayCountsByAlbum($id);
+
+    // Colonna a destra dei titoli: durata (predefinita) o ascolti. La
+    // scelta arriva dal cookie scritto da app.js, così la pagina esce già
+    // nella modalità giusta, anche con la navigazione SPA. Qualunque
+    // valore diverso da "plays" vale "duration".
+    $tracklistColumn = (($_COOKIE['grz_tracklist_column'] ?? '') === 'plays') ? 'plays' : 'duration';
     $audioFiles = $this->audioModel->getByAlbum($id);
 
     // Playlist esistenti — usate dal modal "Aggiungi a playlist" nella view

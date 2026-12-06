@@ -31,6 +31,100 @@ class DashboardService
     }
 
     /**
+     * Riproduzioni valide registrate, brani distinti e artisti distinti.
+     * Nessun join con audio_files: gli ascolti restano anche dopo la
+     * rimozione dell'audio e non si moltiplicano per il numero di file.
+     */
+    public function listeningTotals(): array
+    {
+        try {
+            $row = $this->db->query("
+                SELECT COUNT(*) AS total_plays,
+                       COUNT(DISTINCT p.track_id) AS distinct_tracks,
+                       COUNT(DISTINCT a.artist_id) AS distinct_artists
+                FROM track_plays p
+                JOIN tracks t ON t.id = p.track_id
+                JOIN albums a ON a.id = t.album_id
+            ")->fetch(PDO::FETCH_ASSOC);
+        } catch (PDOException $e) {
+            // Installazione non ancora migrata: non mostrare la sezione.
+            // Gli altri errori non devono essere mascherati.
+            if ((int)($e->errorInfo[1] ?? 0) !== 1146) {
+                throw $e;
+            }
+            // 1146 puo' riguardare anche una tabella di base: verificare
+            // che manchi davvero track_plays prima di usare il fallback.
+            $exists = $this->db->query("
+                SELECT COUNT(*) FROM information_schema.TABLES
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'track_plays'
+            ")->fetchColumn();
+            if ((int)$exists !== 0) {
+                throw $e;
+            }
+            $row = [];
+        }
+        return [
+            'total_plays'      => (int)($row['total_plays'] ?? 0),
+            'distinct_tracks'  => (int)($row['distinct_tracks'] ?? 0),
+            'distinct_artists' => (int)($row['distinct_artists'] ?? 0),
+        ];
+    }
+
+    /** Artisti ordinati per numero di riproduzioni, non per dischi posseduti, con foto. */
+    public function topListenedArtists(int $limit = 5): array
+    {
+        $stmt = $this->db->prepare("
+            SELECT ar.id, ar.name, ar.image_local, ar.image_url, COUNT(*) AS c
+            FROM track_plays p
+            JOIN tracks t ON t.id = p.track_id
+            JOIN albums a ON a.id = t.album_id
+            JOIN artists ar ON ar.id = a.artist_id
+            GROUP BY ar.id, ar.name, ar.image_local, ar.image_url
+            ORDER BY c DESC, ar.name ASC, ar.id ASC
+            LIMIT :lim
+        ");
+        $stmt->bindValue(':lim', max(1, $limit), PDO::PARAM_INT);
+        $stmt->execute();
+        return array_map(function (array $r): array {
+            return [
+                'id'    => (int)$r['id'],
+                'name'  => (string)$r['name'],
+                // Foto artista con la stessa precedenza delle copertine
+                'image' => self::coverUrl($r['image_local'] ?? null, $r['image_url'] ?? null),
+                'count' => (int)$r['c'],
+            ];
+        }, $stmt->fetchAll(PDO::FETCH_ASSOC));
+    }
+
+    /** Tracce distinte per id, con artista, copertina e collegamento al disco. */
+    public function topListenedTracks(int $limit = 5): array
+    {
+        $stmt = $this->db->prepare("
+            SELECT t.id, t.title, a.id AS album_id, a.cover_local, a.cover_url,
+                   ar.name AS artist_name, COUNT(*) AS c
+            FROM track_plays p
+            JOIN tracks t ON t.id = p.track_id
+            JOIN albums a ON a.id = t.album_id
+            JOIN artists ar ON ar.id = a.artist_id
+            GROUP BY t.id, t.title, a.id, a.cover_local, a.cover_url, ar.name
+            ORDER BY c DESC, t.title ASC, ar.name ASC, t.id ASC
+            LIMIT :lim
+        ");
+        $stmt->bindValue(':lim', max(1, $limit), PDO::PARAM_INT);
+        $stmt->execute();
+        return array_map(function (array $r): array {
+            return [
+                'id'          => (int)$r['id'],
+                'title'       => (string)$r['title'],
+                'album_id'    => (int)$r['album_id'],
+                'cover'       => self::coverUrl($r['cover_local'] ?? null, $r['cover_url'] ?? null),
+                'artist_name' => (string)$r['artist_name'],
+                'count'       => (int)$r['c'],
+            ];
+        }, $stmt->fetchAll(PDO::FETCH_ASSOC));
+    }
+
+    /**
      * Album aggiunti in ciascuno degli ultimi $months mesi, dal più
      * vecchio al mese corrente. I mesi senza arrivi valgono 0.
      *

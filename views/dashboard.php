@@ -26,6 +26,11 @@ $decades     = $dash->decades();
 $labels      = $dash->topLabels(5);
 $growth      = $dash->monthlyArrivals(12);
 $hours       = (int)floor($dash->totalDurationSeconds() / 3600);
+// Le classifiche vengono interrogate solo quando ci sono ascolti validi.
+// Fino a 20 voci: se ne vedono 5 e le altre scorrono dentro la colonna.
+$listening       = $dash->listeningTotals();
+$listenedArtists = $listening['total_plays'] > 0 ? $dash->topListenedArtists(20) : [];
+$listenedTracks  = $listening['total_plays'] > 0 ? $dash->topListenedTracks(20) : [];
 $pageTitle   = 'Panoramica';
 
 // Archivio vuoto (per esempio subito dopo l'installazione): la pagina
@@ -317,6 +322,89 @@ require BASE_PATH . '/views/layout/header.php';
       </ul>
     </div>
   <?php endif; ?>
+</section>
+<?php endif; ?>
+
+<!-- 4b. I TUOI ASCOLTI: dopo le playlist, con le altre sezioni sull'uso
+     della collezione. Conteggi nell'intestazione, con lo stile di quelli
+     della testata; due classifiche le cui righe hanno la stessa forma:
+     immagine (foto artista o copertina del disco), testo, conteggio.
+     Fino a 20 voci per classifica: se ne vedono 5, le altre scorrono
+     dentro la colonna con le frecce di "Compiono gli anni".
+     Dati da track_plays (DashboardService); nascosta senza ascolti. -->
+<?php if ($listening['total_plays'] > 0):
+  $lsPlays   = $listening['total_plays'];
+  $lsTracks  = $listening['distinct_tracks'];
+  $lsArtists = $listening['distinct_artists'];
+?>
+<section class="grz-band grz-listening" aria-labelledby="dash-listening-title">
+  <header class="grz-band__head">
+    <h2 class="grz-band__title" id="dash-listening-title">
+      <i class="bi bi-headphones" aria-hidden="true"></i>I tuoi ascolti
+    </h2>
+    <span class="grz-statband__counts">
+      <strong><?= number_format($lsPlays, 0, ',', '.') ?></strong> <?= $lsPlays === 1 ? 'ascolto' : 'ascolti' ?>
+      <span class="grz-statband__sep">·</span>
+      <strong><?= number_format($lsTracks, 0, ',', '.') ?></strong> <?= $lsTracks === 1 ? 'traccia' : 'tracce' ?>
+      <span class="grz-statband__sep">·</span>
+      <strong><?= number_format($lsArtists, 0, ',', '.') ?></strong> <?= $lsArtists === 1 ? 'artista' : 'artisti' ?>
+    </span>
+  </header>
+  <div class="grz-comp grz-comp--two">
+    <div class="grz-comp__panel">
+      <div class="grz-listening__head">
+        <h3 class="grz-comp__title">Artisti più ascoltati</h3>
+        <div class="grz-rail__nav" data-anniv-nav hidden>
+          <button type="button" class="grz-rail__btn" data-dir="-1" aria-label="Artisti più ascoltati: scorri su"><i class="bi bi-chevron-up" aria-hidden="true"></i></button>
+          <button type="button" class="grz-rail__btn" data-dir="1" aria-label="Artisti più ascoltati: scorri giù"><i class="bi bi-chevron-down" aria-hidden="true"></i></button>
+        </div>
+      </div>
+      <ol class="grz-ranklist grz-listening__list" data-anniv-list tabindex="0" aria-label="Artisti più ascoltati">
+        <?php foreach ($listenedArtists as $ar): ?>
+          <li>
+            <a href="<?= BASE_URL ?>/index.php?route=artists/profile/<?= (int)$ar['id'] ?>" class="grz-ranklist__row">
+              <?php if ($ar['image'] !== ''): ?>
+                <img src="<?= htmlspecialchars($ar['image']) ?>" alt=""
+                     class="grz-listening__img grz-listening__img--artist" loading="lazy" decoding="async"
+                     onerror="this.outerHTML='<span class=\'grz-listening__img grz-listening__img--artist grz-listening__img--empty\' aria-hidden=\'true\'><i class=\'bi bi-person-fill\'></i></span>'">
+              <?php else: ?>
+                <span class="grz-listening__img grz-listening__img--artist grz-listening__img--empty" aria-hidden="true"><i class="bi bi-person-fill"></i></span>
+              <?php endif; ?>
+              <span class="grz-listening__text">
+                <span class="grz-ranklist__name" title="<?= htmlspecialchars($ar['name'], ENT_QUOTES) ?>"><?= htmlspecialchars($ar['name']) ?></span>
+              </span>
+              <span class="grz-ranklist__count" title="<?= $ar['count'] === 1 ? '1 ascolto' : $ar['count'] . ' ascolti' ?>"><?= number_format($ar['count'], 0, ',', '.') ?></span>
+            </a>
+          </li>
+        <?php endforeach; ?>
+      </ol>
+    </div>
+    <div class="grz-comp__panel">
+      <div class="grz-listening__head">
+        <h3 class="grz-comp__title">Tracce più ascoltate</h3>
+        <div class="grz-rail__nav" data-anniv-nav hidden>
+          <button type="button" class="grz-rail__btn" data-dir="-1" aria-label="Tracce più ascoltate: scorri su"><i class="bi bi-chevron-up" aria-hidden="true"></i></button>
+          <button type="button" class="grz-rail__btn" data-dir="1" aria-label="Tracce più ascoltate: scorri giù"><i class="bi bi-chevron-down" aria-hidden="true"></i></button>
+        </div>
+      </div>
+      <ol class="grz-ranklist grz-listening__list" data-anniv-list tabindex="0" aria-label="Tracce più ascoltate">
+        <?php foreach ($listenedTracks as $t): ?>
+          <li>
+            <a href="<?= BASE_URL ?>/index.php?route=albums/detail/<?= (int)$t['album_id'] ?>" class="grz-ranklist__row">
+              <img src="<?= htmlspecialchars($t['cover'] !== '' ? $t['cover'] : BASE_URL . '/public/img/placeholder.png') ?>" alt=""
+                   class="grz-listening__img" loading="lazy" decoding="async"
+                   onerror="this.onerror=null;this.src='<?= BASE_URL ?>/public/img/placeholder.png'">
+              <span class="grz-listening__text">
+                <span class="grz-ranklist__name" title="<?= htmlspecialchars($t['title'], ENT_QUOTES) ?>"><?= htmlspecialchars($t['title']) ?></span>
+                <span class="grz-listening__artist" title="<?= htmlspecialchars($t['artist_name'], ENT_QUOTES) ?>"><?= htmlspecialchars($t['artist_name']) ?></span>
+              </span>
+              <span class="grz-ranklist__count" title="<?= $t['count'] === 1 ? '1 ascolto' : $t['count'] . ' ascolti' ?>"><?= number_format($t['count'], 0, ',', '.') ?></span>
+            </a>
+          </li>
+        <?php endforeach; ?>
+      </ol>
+    </div>
+  </div>
 </section>
 <?php endif; ?>
 
@@ -662,7 +750,8 @@ require BASE_PATH . '/views/layout/header.php';
 
   var BASE_URL_DASH = <?= json_encode(BASE_URL, JSON_HEX_TAG | JSON_UNESCAPED_SLASHES) ?>;
 
-  /* ── Anniversari: scorrimento verticale dentro la colonna ──
+  /* ── Anniversari e classifiche degli ascolti: scorrimento verticale
+     dentro la colonna ──
      Frecce su/giù visibili solo se l'elenco trabocca; la dissolvenza in
      basso segnala che ci sono altri dischi. Idempotente. */
   function initAnniv() {
@@ -670,7 +759,9 @@ require BASE_PATH . '/views/layout/header.php';
     document.querySelectorAll('[data-anniv-list]').forEach(function (list) {
       if (list.dataset.annivBound === '1') return;
       list.dataset.annivBound = '1';
-      var box  = list.closest('.grz-anniv');
+      // Contenitore con le frecce: la colonna degli anniversari o un
+      // pannello di "I tuoi ascolti".
+      var box  = list.closest('.grz-anniv, .grz-comp__panel');
       var nav  = box ? box.querySelector('[data-anniv-nav]') : null;
       var up   = nav ? nav.querySelector('[data-dir="-1"]') : null;
       var down = nav ? nav.querySelector('[data-dir="1"]') : null;

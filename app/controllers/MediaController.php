@@ -55,6 +55,9 @@ class MediaController
             case 'history-add':
                 $this->historyAdd();
                 break;
+            case 'play-add':
+                $this->playAdd();
+                break;
             case 'history-clear':
                 $this->historyClear();
                 break;
@@ -552,12 +555,13 @@ class MediaController
             if ($edge) {
                 $trim = $db->prepare("
                     DELETE FROM listening_history
-                    WHERE listened_at < :ts
-                       OR (listened_at = :ts AND id <= :id)
+                    WHERE listened_at < :ts_before
+                       OR (listened_at = :ts_equal AND id <= :id)
                 ");
                 $trim->execute([
-                    ':ts' => $edge['listened_at'],
-                    ':id' => (int)$edge['id'],
+                    ':ts_before' => $edge['listened_at'],
+                    ':ts_equal'  => $edge['listened_at'],
+                    ':id'       => (int)$edge['id'],
                 ]);
             }
         } catch (PDOException $e) {
@@ -566,6 +570,40 @@ class MediaController
         }
 
         $this->jsonResponse(['ok' => true]);
+    }
+
+    /** POST: registra un ascolto valido (separato dalla cronologia). */
+    private function playAdd(): void
+    {
+        $this->requireAjaxPost();
+
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+
+        $trackId = filter_var($_POST['track_id'] ?? null, FILTER_VALIDATE_INT, [
+            'options' => ['min_range' => 1, 'max_range' => 4294967295],
+        ]);
+        if ($trackId === false) {
+            $this->jsonResponse(['ok' => false, 'error' => 'Traccia non valida'], 400);
+        }
+
+        try {
+            $db = Database::getInstance();
+            $stmt = $db->prepare('INSERT INTO track_plays (track_id) SELECT id FROM tracks WHERE id = :id');
+            $stmt->execute([':id' => $trackId]);
+            if ($stmt->rowCount() === 0) {
+                $this->jsonResponse(['ok' => false, 'error' => 'Traccia non trovata'], 404);
+            }
+            $count = $db->prepare('SELECT COUNT(*) FROM track_plays WHERE track_id = :id');
+            $count->execute([':id' => $trackId]);
+            $total = (int)$count->fetchColumn();
+        } catch (PDOException $e) {
+            error_log('[track_plays] ' . $e->getMessage());
+            $this->jsonResponse(['ok' => false, 'error' => 'Conteggio non disponibile'], 500);
+        }
+
+        $this->jsonResponse(['ok' => true, 'play_count' => $total]);
     }
 
     /** POST: cancella subito tutta la cronologia. */

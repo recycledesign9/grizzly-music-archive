@@ -473,6 +473,32 @@ if ($audioFmtLabel !== '') {
         <ul class="dropdown-menu dropdown-menu-end"
           aria-labelledby="albumActionsMenu">
 
+          <?php if (!empty($tracks)): ?>
+            <?php $colPlays = ($tracklistColumn ?? 'duration') === 'plays'; ?>
+            <!-- Cosa mostra la colonna a destra dei titoli. La scelta vale
+                 per tutti i dischi: app.js la salva nel cookie
+                 grz_tracklist_column, AlbumController la rilegge. -->
+            <li>
+              <button class="dropdown-item grz-col-opt" type="button"
+                data-tracklist-column="duration"
+                aria-pressed="<?= $colPlays ? 'false' : 'true' ?>">
+                <i class="bi bi-check2 me-2 grz-col-check" aria-hidden="true"></i>
+                Mostra durata
+              </button>
+            </li>
+            <li>
+              <button class="dropdown-item grz-col-opt" type="button"
+                data-tracklist-column="plays"
+                aria-pressed="<?= $colPlays ? 'true' : 'false' ?>">
+                <i class="bi bi-check2 me-2 grz-col-check" aria-hidden="true"></i>
+                Mostra ascolti
+              </button>
+            </li>
+            <li>
+              <hr class="dropdown-divider">
+            </li>
+          <?php endif; ?>
+
           <?php if (!empty($playerTracks)): ?>
             <li id="menuEnqueueAlbum">
               <button class="dropdown-item" type="button" id="btnEnqueueAlbum">
@@ -526,7 +552,7 @@ if ($audioFmtLabel !== '') {
 
     <?php if (!empty($tracks)): ?>
       <div class="card shadow-sm">
-        <ul class="list-group list-group-flush" id="tracklistPlayer" data-player-context="album:<?= (int)$album['id'] ?>">
+        <ul class="list-group list-group-flush" id="tracklistPlayer" data-player-context="album:<?= (int)$album['id'] ?>" data-column="<?= ($tracklistColumn ?? 'duration') === 'plays' ? 'plays' : 'duration' ?>">
           <?php foreach ($tracks as $t): ?>
             <li class="list-group-item track-item py-2" data-track-id="<?= (int)$t['id'] ?>"<?= trackAudioExt($t) !== '' ? ' data-audio-format="' . htmlspecialchars(trackAudioExt($t)) . '"' : '' ?>>
               <div class="d-flex align-items-center gap-3">
@@ -548,11 +574,16 @@ if ($audioFmtLabel !== '') {
                   <?php if ($audioFmtMixed && trackAudioExt($t) !== ''): ?>
                     <span class="grz-trk-fmt" title="Formato del file audio"><?= htmlspecialchars(strtoupper(trackAudioExt($t))) ?></span>
                   <?php endif; ?>
-                  <?php if ($t['duration_sec']): ?>
-                    <span class="text-muted small ms-2">
-                      <?= Track::formatDuration($t['duration_sec']) ?>
-                    </span>
-                  <?php endif; ?>
+                  <?php
+                  // Colonna a destra del titolo: durata oppure ascolti, secondo
+                  // la modalità scelta dal menu della tracklist (data-column
+                  // sulla lista). Una sola cella, quindi stessa posizione,
+                  // stesso allineamento e stessa altezza della riga.
+                  $playCount = (int)($playCounts[(int)$t['id']] ?? 0);
+                  $playWord  = $playCount === 1 ? 'ascolto' : 'ascolti';
+                  $playTitle = $playCount > 0 ? $playCount . ' ' . $playWord : 'Mai ascoltata';
+                  ?>
+                  <span class="text-muted small ms-2 grz-track-stat<?= empty($t['duration_sec']) ? ' grz-track-stat--nodur' : '' ?>"><span class="grz-stat-dur"><?= Track::formatDuration($t['duration_sec']) ?></span><span class="grz-stat-plays" data-play-count="<?= $playCount ?>" title="<?= $playTitle ?>"><span class="grz-plays-on"<?= $playCount > 0 ? '' : ' hidden' ?>><i class="bi bi-headphones" aria-hidden="true"></i><span class="grz-plays-num"><?= $playCount ?></span><span class="grz-plays-word"> <?= $playWord ?></span></span><span class="grz-plays-off"<?= $playCount > 0 ? ' hidden' : '' ?>><span class="grz-plays-dash" aria-hidden="true">–</span><span class="grz-plays-word">Mai ascoltata</span></span></span></span>
                 </div>
                 <div class="track-actions">
                   <?php if ($t['audio_filename']): ?>
@@ -577,9 +608,9 @@ if ($audioFmtLabel !== '') {
                       </button>
                     </div>
                   <?php else: ?>
-                    <span class="text-muted small fst-italic d-none d-md-inline">
-                      <i class="bi bi-music-note text-muted"></i> nessun audio
-                    </span>
+                    <!-- Stessa larghezza dei pulsanti play + coda (vedi app.css,
+                         .grz-no-audio): la colonna durata/ascolti resta allineata. -->
+                    <span class="text-muted small fst-italic d-none d-md-inline grz-no-audio">nessun audio</span>
                   <?php endif; ?>
                   <!-- Bottone YouTube -->
                   <button
@@ -2800,8 +2831,8 @@ if ($audioFmtLabel !== '') {
       if (!trackItem) return;
       var ctrl = trackItem.querySelector('.track-audio-controls');
       if (ctrl) {
-        ctrl.innerHTML = '<span class="text-muted small fst-italic d-none d-md-inline">' +
-          '<i class="bi bi-music-note text-muted"></i> nessun audio</span>';
+        ctrl.innerHTML = '<span class="text-muted small fst-italic d-none d-md-inline grz-no-audio">' +
+          'nessun audio</span>';
       }
       trackItem.querySelectorAll('.track-audio-menu-item').forEach(function(mi) { mi.remove(); });
       var cbx = trackItem.querySelector('.track-select-cb');
@@ -3018,8 +3049,8 @@ if ($audioFmtLabel !== '') {
         })
         .then(function(d) {
           if (d.success && row) {
-            row.innerHTML = '<span class="text-muted small fst-italic d-none d-md-inline">' +
-              '<i class="bi bi-music-note text-muted"></i> nessun audio</span>';
+            row.innerHTML = '<span class="text-muted small fst-italic d-none d-md-inline grz-no-audio">' +
+              'nessun audio</span>';
             var rowLi = row.closest('.track-item');
             if (rowLi) {
               rowLi.querySelectorAll('.track-audio-menu-item').forEach(function(mi) {
@@ -3306,7 +3337,8 @@ if ($audioFmtLabel !== '') {
           src: t.src,
           artist: t.artist || window.__album.artist || '',
           cover: t.cover || window.__album.cover || '',
-          albumId: window.__album.id || null
+          albumId: window.__album.id || null,
+          queueOrigin: 'album'
         });
 
         var icon = btn.querySelector('i');
@@ -3361,7 +3393,8 @@ if ($audioFmtLabel !== '') {
             src: t.src,
             artist: t.artist || window.__album.artist || '',
             cover: t.cover || window.__album.cover || '',
-            albumId: window.__album.id || null
+            albumId: window.__album.id || null,
+            queueOrigin: 'album'
           });
           if (r === 'queued' || r === 'playing') added++;
         });
