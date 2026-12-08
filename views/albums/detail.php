@@ -603,6 +603,7 @@ if ($audioFmtLabel !== '') {
                         class="btn btn-xs btn-outline-warning btn-enqueue-track d-none d-md-inline-flex"
                         data-track-id="<?= (int)$t['id'] ?>"
                         title="Aggiungi alla coda di riproduzione"
+                        aria-haspopup="menu" aria-expanded="false"
                         aria-label="Aggiungi <?= htmlspecialchars($t['title'], ENT_QUOTES) ?> alla coda">
                         <i class="bi bi-plus-lg"></i>
                       </button>
@@ -645,10 +646,15 @@ if ($audioFmtLabel !== '') {
                     <ul class="dropdown-menu dropdown-menu-end shadow-sm track-menu-list">
                       <?php if ($t['audio_filename']): ?>
                         <li class="track-audio-menu-item d-md-none">
-                          <button type="button"
-                            class="dropdown-item btn-enqueue-track"
-                            data-track-id="<?= (int)$t['id'] ?>">
-                            <i class="bi bi-plus-lg" aria-hidden="true"></i>Aggiungi alla coda
+                          <button type="button" class="dropdown-item btn-enqueue-track"
+                            data-track-id="<?= (int)$t['id'] ?>" data-queue-placement="next">
+                            <i class="bi bi-list-ol" aria-hidden="true"></i>Riproduci come successivo
+                          </button>
+                        </li>
+                        <li class="track-audio-menu-item d-md-none">
+                          <button type="button" class="dropdown-item btn-enqueue-track"
+                            data-track-id="<?= (int)$t['id'] ?>" data-queue-placement="end">
+                            <i class="bi bi-plus-lg" aria-hidden="true"></i><span data-queue-label>Aggiungi in fondo alla coda</span>
                           </button>
                         </li>
                       <?php endif; ?>
@@ -3330,34 +3336,29 @@ if ($audioFmtLabel !== '') {
         });
         if (!t || !t.src) return;
 
-        var result = Player.enqueue({
+        var album = window.__album;
+        var track = {
           id: t.id,
           position: t.position,
           title: t.title,
           src: t.src,
-          artist: t.artist || window.__album.artist || '',
-          cover: t.cover || window.__album.cover || '',
-          albumId: window.__album.id || null,
+          artist: t.artist || album.artist || '',
+          cover: t.cover || album.cover || '',
+          albumId: album.id || null,
           queueOrigin: 'album'
-        });
-
-        var icon = btn.querySelector('i');
-        if (result === 'queued' || result === 'playing') {
-          btn.classList.remove('enqueue-dup');
-          btn.classList.add('enqueue-ok');
-          if (icon) icon.className = 'bi bi-check-lg';
-          setTimeout(function() {
-            btn.classList.remove('enqueue-ok');
-            if (icon) icon.className = 'bi bi-plus-lg';
-          }, 1200);
-        } else if (result === 'duplicate') {
-          // Riavvia l'animazione anche su click ripetuti
-          btn.classList.remove('enqueue-dup');
-          void btn.offsetWidth;
-          btn.classList.add('enqueue-dup');
-          setTimeout(function() {
-            btn.classList.remove('enqueue-dup');
-          }, 800);
+        };
+        function enqueueAt(placement) {
+          // Una navigazione SPA o rimozione audio non deve accodare un dato obsoleto.
+          if (!btn.isConnected || window.__album !== album ||
+            !album.tracks.some(function(x) { return x && x.id === tid && x.src === track.src; })) return;
+          var result = Player.enqueue(track, placement);
+          window.GrzQueueMenu.feedback(btn, result);
+          return btn;
+        }
+        if (btn.dataset.queuePlacement) {
+          enqueueAt(btn.dataset.queuePlacement);
+        } else {
+          window.GrzQueueMenu.request(btn, track.id, enqueueAt);
         }
       });
 

@@ -54,6 +54,12 @@ const Player = (function () {
   let playlist = [];   // array di tracce con src
   let cursor = -1;   // indice corrente
   let albumMeta = {};   // { cover, artist }
+  // Origine della coda, indipendente dal contesto visibile della traccia.
+  let queueSource = '';
+  let originalQueueIds = [];
+  let loadRequest = 0;
+  let replacementDialog = null;
+  let pendingReplacement = null;
 
   // Barra di avanzamento: risoluzione 1/1000 (deve combaciare con max
   // dell'input #sp-seek in footer.php). Con la barra lunga l'1% era
@@ -139,8 +145,15 @@ const Player = (function () {
       .then(function (response) { return response.ok ? response.json() : null; })
       .then(function (data) {
         if (!data || !data.ok) return;
+        // Istante dell'ascolto (secondi Unix) registrato dal server, per la
+        // Cronologia del pannello coda. Se manca resta null: nessuna ora
+        // stimata dal browser.
+        const at = Number(data.listenedAt);
         document.dispatchEvent(new CustomEvent('player:listened', {
-          detail: { track: Object.assign({}, track) }
+          detail: {
+            track: Object.assign({}, track),
+            listenedAt: Number.isFinite(at) && at > 0 ? at : null
+          }
         }));
       })
       .catch(function () {
@@ -242,6 +255,7 @@ const Player = (function () {
   // Notifica ai moduli esterni (es. queue-panel.js) che lo stato del player
   // è cambiato: traccia corrente, playlist o reset. Nessun accoppiamento diretto.
   function notifyChange() {
+    updateReplacementMessage();
     document.dispatchEvent(new CustomEvent('player:changed'));
   }
 
@@ -341,6 +355,9 @@ const Player = (function () {
     playlist = [];
     cursor = -1;
     albumMeta = {};
+    queueSource = '';
+    originalQueueIds = [];
+    beginLoadRequest();
 
     if (trackEl) trackEl.textContent = '';
     if (artistEl) artistEl.textContent = '';
@@ -588,9 +605,122 @@ const Player = (function () {
     // "Riproduci album" per i suoi tre stati). Riusa l'evento esistente.
     notifyChange();
   }
-  // Carica tracce da album o playlist e avvia riproduzione
-  function load(albumData, startIndex) {
-    if (!albumData || !albumData.tracks || albumData.tracks.length === 0) return;
+  // Una richiesta nuova invalida le precedenti, anche se erano in fetch.
+  // Non chiamata dall'avanzamento naturale: l'audio continua nel dialogo.
+  function beginLoadRequest() {
+    loadRequest += 1;
+    if (pendingReplacement) closeReplacement();
+    return loadRequest;
+  }
+
+  function queueIds(list) {
+    return list.map(t => t && t.id != null ? String(t.id) : null);
+  }
+
+  function remainingPlayable() {
+    if (listenEnded || cursor < 0 || !playlist[cursor] || !audio.src) return 0;
+    return playlist.slice(cursor + 1).filter(t => t && t.src).length;
+  }
+
+  function needsReplacementConfirmation(nextData, nextSource) {
+    if (!remainingPlayable()) return false;
+    // La selezione di un'altra traccia della stessa playlist salvata non
+    // perde la coda quando identita', ordine e disponibilita' coincidono.
+    // Il confronto usa la coda reale e i dati appena ricevuti dal server,
+    // non il contesto visibile della singola traccia (history/album-queue).
+    const nextIds = queueIds(nextData.tracks);
+    if (queueSource === 'playlist' && (!nextSource || nextSource === 'playlist') &&
+      albumMeta.playlistId && nextData.playlistId &&
+      String(albumMeta.playlistId) === String(nextData.playlistId) &&
+      playlist.length === nextData.tracks.length &&
+      queueIds(playlist).every((id, i) => id === nextIds[i]) &&
+      playlist.every((t, i) => !!(t && t.src) === !!(nextData.tracks[i] && nextData.tracks[i].src))) {
+      return false;
+    }
+    if (queueSource !== 'album') return true;
+    const ids = queueIds(playlist);
+    return ids.length !== originalQueueIds.length ||
+      ids.some((id, i) => id !== originalQueueIds[i]);
+  }
+
+  function updateReplacementMessage() {
+    if (!pendingReplacement || !replacementDialog) return;
+    const n = remainingPlayable();
+    replacementDialog.querySelector('#grz-replace-count').textContent = n
+      ? (n === 1 ? 'Hai ancora 1 brano da riprodurre.' : 'Hai ancora ' + n + ' brani da riprodurre.')
+      : '';
+  }
+
+  function closeReplacement() {
+    pendingReplacement = null;
+    if (replacementDialog && replacementDialog.open) replacementDialog.close();
+  }
+
+  function askReplacement(commit, request) {
+    if (!replacementDialog) {
+      const dialog = document.createElement('dialog');
+      dialog.id = 'grz-replace-queue';
+      dialog.className = 'grz-replace-queue';
+      dialog.setAttribute('aria-labelledby', 'grz-replace-title');
+      dialog.setAttribute('aria-describedby', 'grz-replace-message grz-replace-count');
+      dialog.innerHTML = '<h2 id="grz-replace-title">Sostituire la coda?</h2>' +
+        '<p id="grz-replace-count"></p>' +
+        '<p id="grz-replace-message">Avviando una nuova riproduzione perderai la coda attuale.</p>' +
+        '<div class="grz-replace-actions">' +
+        '<button type="button" class="btn btn-outline-secondary" data-replace-cancel autofocus>Annulla</button>' +
+        '<button type="button" class="btn btn-warning" data-replace-confirm>Sostituisci coda</button></div>';
+      // I click del dialogo non devono chiudere il pannello coda.
+      dialog.addEventListener('click', e => e.stopPropagation());
+      dialog.addEventListener('keydown', e => e.stopPropagation());
+      dialog.addEventListener('cancel', e => { e.preventDefault(); closeReplacement(); });
+      dialog.querySelector('[data-replace-cancel]').addEventListener('click', closeReplacement);
+      dialog.querySelector('[data-replace-confirm]').addEventListener('click', () => {
+        const pending = pendingReplacement;
+        closeReplacement();
+        if (pending && pending.request === loadRequest) pending.commit();
+      });
+      document.body.appendChild(dialog);
+      replacementDialog = dialog;
+    }
+    // Fail closed nei browser privi di dialog modale: mai perdere la coda.
+    if (typeof replacementDialog.showModal !== 'function') {
+      if (window.confirm('Sostituire la coda? Avviando una nuova riproduzione perderai la coda attuale.')) commit();
+      return;
+    }
+    pendingReplacement = { commit, request };
+    updateReplacementMessage();
+    try {
+      replacementDialog.showModal();
+      replacementDialog.querySelector('[data-replace-cancel]').focus();
+    } catch (e) {
+      closeReplacement();
+      console.warn('[Player] Impossibile mostrare la conferma:', e.message);
+    }
+  }
+
+  // Tutti i nuovi caricamenti passano qui, prima di scrivere il contesto.
+  // options.request: token riservato PRIMA del fetch, se presente.
+  // options.beforeStart: applica il contesto solo dopo l'eventuale conferma.
+  function load(albumData, startIndex, options) {
+    options = options || {};
+    const request = options.request === undefined ? beginLoadRequest() : options.request;
+    if (request !== loadRequest || !albumData || !Array.isArray(albumData.tracks)) return;
+    const index = startIndex === undefined ? 0 : startIndex;
+    if (!Number.isInteger(index) || index < 0 || index >= albumData.tracks.length ||
+      !albumData.tracks.slice(index).some(t => t && t.src)) return;
+    // Congela i dati richiesti: la navigazione SPA non cambia la scelta.
+    const data = Object.assign({}, albumData, { tracks: albumData.tracks.map(t => t && Object.assign({}, t)) });
+    const commit = () => {
+      if (request !== loadRequest) return;
+      if (typeof options.beforeStart === 'function') options.beforeStart();
+      applyLoad(data, index, options.source);
+    };
+    if (needsReplacementConfirmation(data, options.source)) askReplacement(commit, request);
+    else commit();
+  }
+
+  // Caricamento effettivo, raggiungibile solo dopo il controllo.
+  function applyLoad(albumData, startIndex, source) {
     // Ogni traccia entra in coda già "vestita" dei propri metadati
     // (artist, cover, albumId), ereditandoli dall'album se non li ha.
     // Così il queue-panel mostra SEMPRE l'artista sotto il titolo — sia
@@ -611,6 +741,8 @@ const Player = (function () {
       cover: albumData.cover || '',
       artist: albumData.artist || ''
     };
+    queueSource = source || (albumData.playlistId ? 'playlist' : (albumData.id ? 'album' : 'manual'));
+    originalQueueIds = queueIds(playlist);
     cursor = (startIndex !== undefined) ? startIndex : 0;
     // Aggiorna stato globale — fonte unica di verità
     if (!window.__PlaylistState) window.__PlaylistState = {};
@@ -623,6 +755,8 @@ const Player = (function () {
         window.PlaylistPlayer.clearContext();
       }
     }
+    // Un eventuale Annulla di "Rimuovi tutto" appartiene alla vecchia coda.
+    document.dispatchEvent(new CustomEvent('player:queue-replaced'));
     playAt(cursor);
   }
 
@@ -673,7 +807,7 @@ const Player = (function () {
   // Esposto per la tracklist in detail.php
   function playTrack(trackId) {
     const idx = playlist.findIndex(t => t.id === trackId);
-    if (idx !== -1) { playAt(idx); return; }
+    if (idx !== -1) { beginLoadRequest(); playAt(idx); return; }
     // fallback: carica dall'album corrente se disponibile
     if (window.__album) { load(window.__album); }
   }
@@ -689,6 +823,7 @@ const Player = (function () {
   // si sposta dai "Già ascoltati" in fondo alla coda. Così ogni id resta
   // in coda una sola volta, come richiedono playTrack e l'evidenziazione.
   //
+  // placement: 'next' = subito dopo il corrente (LIFO); default = fondo.
   // track: { id, position, title, src, artist, cover, albumId? }
   // Ritorna: 'playing'   → player fermo o coda finita, la traccia è
   //                        partita subito
@@ -697,7 +832,8 @@ const Player = (function () {
   //          'duplicate' → è la traccia in ascolto o è già tra le
   //                        successive
   //          'invalid'   → traccia senza src o senza id
-  function enqueue(track) {
+  function enqueue(track, placement) {
+    const asNext = placement === 'next';
     if (!track || !track.src || !track.id) return 'invalid';
 
     // Player fermo, coda vuota o coda finita (play spento) → comportati
@@ -708,25 +844,36 @@ const Player = (function () {
         cover: track.cover || '',
         artist: track.artist || '',
         tracks: [track]
-      }, 0);
+      }, 0, { source: 'manual' });
       return 'playing';
     }
 
     const existing = playlist.findIndex(t => t && t.id === track.id);
     if (existing !== -1) {
-      if (existing >= cursor) return 'duplicate';
-      // Già ascoltata: esce dalla sua posizione e va in fondo. Il
-      // cursore scala di uno perché la traccia tolta stava prima della
-      // corrente, che quindi resta la stessa e non si interrompe.
-      const moved = playlist.splice(existing, 1)[0];
-      cursor -= 1;
-      playlist.push(fromHistory(track)
-        ? Object.assign({}, moved, { queueOrigin: 'history' })
-        : (fromAlbumQueue(track) ? Object.assign({}, moved, track) : moved));
+      if (existing === cursor || (!asNext && existing > cursor)) return 'duplicate';
+      if (asNext && existing > cursor) {
+        // Una traccia già tra i successivi viene spostata, non duplicata.
+        // Conserva la provenienza originale quando è già riproducibile.
+        if (existing === cursor + 1 && playlist[existing].src) return 'duplicate';
+        const moved = playlist.splice(existing, 1)[0];
+        playlist.splice(cursor + 1, 0, moved.src ? moved : Object.assign({}, moved, { src: track.src }));
+      } else {
+        // Precedente: esce dalla posizione originale. Il cursore scala
+        // di uno, senza cambiare la traccia in ascolto.
+        const moved = playlist.splice(existing, 1)[0];
+        cursor -= 1;
+        const item = fromHistory(track)
+          ? Object.assign({}, moved, { queueOrigin: 'history' })
+          : (fromAlbumQueue(track) ? Object.assign({}, moved, track) : moved);
+        if (asNext) playlist.splice(cursor + 1, 0, item.src ? item : Object.assign({}, item, { src: track.src }));
+        else playlist.push(item);
+      }
     } else {
-      playlist.push(Object.assign({}, track));
+      if (asNext) playlist.splice(cursor + 1, 0, Object.assign({}, track));
+      else playlist.push(Object.assign({}, track));
     }
 
+    beginLoadRequest();
     // Sincronizza stato globale (stessa disciplina di setPlaylist)
     if (window.__PlaylistState) {
       window.__PlaylistState.tracks = playlist.slice();
@@ -764,6 +911,7 @@ const Player = (function () {
     const existing = playlist.findIndex(t => t && t.id === track.id);
     if (existing === cursor) return 'current';
 
+    beginLoadRequest();
     let item;
     if (existing !== -1) {
       const moved = playlist.splice(existing, 1)[0];
@@ -1061,6 +1209,7 @@ const Player = (function () {
     audio.paused ? safePlay() : audio.pause();
   });
   btnPrev.addEventListener('click', () => {
+    beginLoadRequest();
     // Oltre i primi secondi "precedente" riavvia la traccia corrente:
     // un clic la riascolta, due clic ravvicinati tornano indietro.
     if (audio.src && audio.currentTime > RESTART_THRESHOLD) {
@@ -1078,6 +1227,7 @@ const Player = (function () {
     }
   });
   btnNext.addEventListener('click', () => {
+    beginLoadRequest();
     // Cerca avanti la prossima traccia con src valido
     let next = cursor + 1;
     while (next < playlist.length && !(playlist[next] && playlist[next].src)) { next++; }
@@ -1210,6 +1360,8 @@ const Player = (function () {
 
   return {
     load,
+    beginLoadRequest,
+    isLoadRequestCurrent: request => request === loadRequest,
     playTrack,
     enqueue,
     playNow,
@@ -1246,6 +1398,7 @@ const Player = (function () {
     // Sostituisce la playlist in memoria mantenendo cursor sulla traccia corrente.
     // Aggiorna anche window.__PlaylistState.tracks come fonte unica di verità.
     setPlaylist: (newList) => {
+      beginLoadRequest();
       if (!newList || !newList.length) {
         playlist = [];
         cursor = -1;
@@ -1303,6 +1456,169 @@ const Player = (function () {
 })();
 
 // -------------------------------------------------------
+// Menu condiviso per l'accodamento di una singola traccia (album / cronologia).
+// Portale in body: non viene tagliato dagli overflow della tracklist o della coda.
+// -------------------------------------------------------
+window.GrzQueueMenu = (function () {
+  let active = null;
+  const feedbackTimers = new WeakMap();
+
+  function close(restoreFocus = false) {
+    if (!active) return;
+    const { anchor, menu, observer } = active;
+    active = null;
+    observer.disconnect();
+    anchor.setAttribute('aria-expanded', 'false');
+    menu.remove();
+    if (restoreFocus && anchor.isConnected) anchor.focus({ preventScroll: true });
+  }
+
+  // La scelta ha senso solo se esiste almeno una posizione successiva.
+  // I Precedenti non contano; la pausa non equivale a coda terminata.
+  // Conserviamo la scelta anche per voci successive senza audio: next e
+  // fondo possono comunque cambiare l'ordine o recuperare una sorgente.
+  function placementState() {
+    if (typeof Player === 'undefined' || typeof Player.getPlaylist !== 'function' ||
+      Player.isEnded()) return { hasSuccessors: false, currentId: null };
+    const list = Player.getPlaylist();
+    const cur = Player.currentIndex();
+    if (cur < 0 || !list[cur]) return { hasSuccessors: false, currentId: null };
+    return { hasSuccessors: list.slice(cur + 1).some(Boolean), currentId: list[cur].id };
+  }
+
+  function hasPlacementChoice(trackId, state = placementState()) {
+    return state.hasSuccessors && trackId !== state.currentId;
+  }
+
+  function syncAnchor(anchor, trackId, state = placementState()) {
+    if (active && active.anchor === anchor) return;
+    if (hasPlacementChoice(trackId, state)) {
+      anchor.setAttribute('aria-haspopup', 'menu');
+      anchor.setAttribute('aria-expanded', 'false');
+    } else {
+      anchor.removeAttribute('aria-haspopup');
+      anchor.removeAttribute('aria-expanded');
+    }
+  }
+
+  // Mobile: le due voci esistenti diventano una sola quando equivalenti.
+  // Non si ricrea il menu Bootstrap e non si alterano le altre azioni.
+  function syncAlbumControls() {
+    const host = document.getElementById('tracklistPlayer');
+    if (!host) return;
+    const state = placementState();
+    host.querySelectorAll('.btn-enqueue-track:not([data-queue-placement])').forEach(btn => {
+      syncAnchor(btn, Number(btn.dataset.trackId), state);
+    });
+    host.querySelectorAll('.btn-enqueue-track[data-queue-placement="end"]').forEach(btn => {
+      const menu = btn.closest('.track-menu-list');
+      const next = menu && menu.querySelector('.btn-enqueue-track[data-queue-placement="next"]');
+      const label = btn.querySelector('[data-queue-label]');
+      if (!next || !label) return;
+      const choice = hasPlacementChoice(Number(btn.dataset.trackId), state);
+      next.closest('li').classList.toggle('d-none', !choice);
+      const text = choice ? 'Aggiungi in fondo alla coda' : 'Aggiungi alla coda';
+      if (label.textContent !== text) label.textContent = text;
+    });
+  }
+
+  function request(anchor, trackId, choose) {
+    if (!anchor || !anchor.isConnected) return;
+    if (hasPlacementChoice(trackId)) { syncAnchor(anchor, trackId); open(anchor, choose); return; }
+    const hadFocus = document.activeElement === anchor;
+    close(false);
+    syncAnchor(anchor, trackId);
+    const live = choose('end');
+    if (hadFocus && live && live.isConnected) live.focus({ preventScroll: true });
+  }
+
+  function open(anchor, choose) {
+    if (!anchor || !anchor.isConnected) return;
+    if (active && active.anchor === anchor) { close(true); return; }
+    close(false);
+    const menu = document.createElement('div');
+    menu.id = 'grz-queue-placement';
+    menu.className = 'grz-queue-placement' + (anchor.closest('#queue-panel') ? ' is-queue' : '');
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', 'Aggiungi alla coda');
+    menu.innerHTML = '<button type="button" role="menuitem" data-placement="next"><i class="bi bi-list-ol" aria-hidden="true"></i>Riproduci come successivo</button>' +
+      '<button type="button" role="menuitem" data-placement="end"><i class="bi bi-plus-lg" aria-hidden="true"></i>Aggiungi in fondo alla coda</button>';
+    document.body.appendChild(menu);
+    const observer = new MutationObserver(() => { if (!anchor.isConnected) close(false); });
+    active = { anchor, menu, observer };
+    observer.observe(document.body, { childList: true, subtree: true });
+    anchor.setAttribute('aria-expanded', 'true');
+    const r = anchor.getBoundingClientRect();
+    const player = document.getElementById('sticky-player');
+    const pr = player && player.getBoundingClientRect();
+    const bottom = pr && pr.height > 0 && pr.top > 0 ? Math.min(window.innerHeight, pr.top) : window.innerHeight;
+    const w = menu.offsetWidth, h = menu.offsetHeight;
+    menu.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) + 'px';
+    const y = r.bottom + 5 + h <= bottom - 8 ? r.bottom + 5 : r.top - h - 5;
+    menu.style.top = Math.max(8, Math.min(y, bottom - h - 8)) + 'px';
+    const buttons = Array.from(menu.querySelectorAll('button'));
+    buttons[0].focus({ preventScroll: true });
+    menu.addEventListener('click', e => {
+      e.stopPropagation();
+      const button = e.target.closest('[data-placement]');
+      if (!button || !active) return;
+      const keyboard = e.detail === 0;
+      const valid = anchor.isConnected;
+      close(false);
+      if (!valid) return;
+      const live = choose(button.dataset.placement);
+      if (keyboard && live && live.isConnected) live.focus({ preventScroll: true });
+    });
+    menu.addEventListener('keydown', e => {
+      const i = buttons.indexOf(document.activeElement);
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); return; }
+      if (e.key === 'Tab') { close(true); return; }
+      if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+        e.preventDefault(); e.stopPropagation();
+        const n = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 : (i + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+        buttons[n].focus({ preventScroll: true });
+      }
+      if (e.key === ' ' || e.key === 'Enter') e.stopPropagation();
+    });
+  }
+
+  document.addEventListener('click', e => {
+    if (!active || active.menu.contains(e.target) || active.anchor.contains(e.target)) return;
+    // Il clic chiude il menu, non il pannello flottante che lo ospitava.
+    e.grzQueueMenuDismissed = !!active.anchor.closest('#queue-panel');
+    close(false);
+  }, true);
+  document.addEventListener('scroll', () => close(false), true);
+  window.addEventListener('resize', () => close(false));
+  document.addEventListener('player:queue-replaced', () => close(false));
+
+  function feedback(btn, result) {
+    if (!btn || !['queued', 'playing', 'duplicate'].includes(result)) return;
+    let prev = feedbackTimers.get(btn);
+    if (prev) clearTimeout(prev.timer);
+    const icon = btn.querySelector('i');
+    const original = prev ? prev.original : (icon ? icon.className : '');
+    btn.classList.remove('enqueue-ok', 'enqueue-dup');
+    if (icon) icon.className = original;
+    void btn.offsetWidth;
+    const ok = result !== 'duplicate';
+    btn.classList.add(ok ? 'enqueue-ok' : 'enqueue-dup');
+    if (ok && icon) icon.className = 'bi bi-check-lg';
+    const timer = setTimeout(() => {
+      btn.classList.remove('enqueue-ok', 'enqueue-dup');
+      if (icon) icon.className = original;
+      feedbackTimers.delete(btn);
+    }, ok ? 1200 : 800);
+    feedbackTimers.set(btn, { timer, original });
+  }
+  document.addEventListener('player:changed', syncAlbumControls);
+  document.addEventListener('show.bs.dropdown', e => {
+    if (e.target.closest && e.target.closest('#tracklistPlayer .track-menu')) syncAlbumControls();
+  });
+  return { open, request, syncAnchor, syncAlbumControls, close, feedback, closeWithin: host => { if (active && host && host.contains(active.anchor)) close(false); } };
+})();
+
+// -------------------------------------------------------
 // Spacebar → toggle play/pause del player sticky
 // Lo spazio resta al campo attivo solo dove serve scrivere o
 // spuntare (campi di testo, textarea, select, checkbox, elementi
@@ -1324,6 +1640,11 @@ document.addEventListener('keydown', function (e) {
 
   var el = document.activeElement;
   if (el && el.isContentEditable) return;
+  // Menu "successivo / in fondo" aperto: lo spazio sceglie la voce con il
+  // focus. I pulsanti + (tracklist e Cronologia) seguono invece la regola
+  // di tutti i pulsanti: dopo un clic, lo spazio fa play/pausa e non
+  // ripreme il +.
+  if (el && el.closest('#grz-queue-placement')) return;
   var tag = el ? el.tagName : '';
   if (tag === 'TEXTAREA' || tag === 'SELECT') return;
   // Tra gli input solo lo slider (seek, volume) passa al player
@@ -1455,6 +1776,7 @@ function initTracklistPlayers() {
       }
     });
   });
+  window.GrzQueueMenu.syncAlbumControls();
 }
 
 // -------------------------------------------------------
@@ -1679,6 +2001,7 @@ window.__syncDashboardLiveRefresh = DashboardLiveRefresh.sync;
   }
 
   async function navigate(url, push = true) {
+    window.GrzQueueMenu.close(false);
     try {
       const res = await fetch(url, { headers: { 'X-SPA': '1' } });
       const html = await res.text();

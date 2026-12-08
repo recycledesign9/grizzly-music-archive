@@ -8,8 +8,12 @@
    Non tocca gli internals del Player.
 
    Funzioni:
-   - mostra la traccia in ascolto in testa, poi "Successivi" (riordinabili)
-     e "Già ascoltati" (richiudibile, chiuso di default)
+   - due schede: "Coda" (sessione in corso) e "Cronologia" (ascolti
+     salvati sul server, anche delle sessioni passate). Ogni scheda ha
+     il proprio scorrimento; all'apertura il pannello parte da "Coda"
+   - "Coda": traccia in ascolto in testa, poi "Successivi" (riordinabili)
+     e "Precedenti" (richiudibile, chiuso di default), dal più recente
+   - "Cronologia": ascolti divisi per giorno (Oggi, Ieri, data) con l'ora
    - rimuove tracce successive (la traccia corrente non è rimovibile)
    - rimette in fondo alla coda una traccia già ascoltata
    - "Rimuovi tutto" toglie tutti i successivi, annullabile per pochi secondi
@@ -27,21 +31,45 @@
 
   let panel = null;
   let listEl = null;
-  let countEl = null;
   let nowEl = null;
   let nextHead = null;
   let nextLabel = null;
   let clearBtn = null;
   let nextEmpty = null;
   let undoEl = null;
-  let historyBox = null;
-  let historyHead = null;
+  let previousBox = null;
+  let previousHead = null;
+  let previousList = null;
   let historyList = null;
   let historyTools = null;
   let historyClearBtn = null;
+  let historyEmpty = null;
   let history = [];
   let historyLoading = false;
-  const HISTORY_LIMIT = 100;
+  // Una lettura iniziata prima di una modifica locale confermata non
+  // deve sovrascrivere la Cronologia aggiornata.
+  let historyRevision = 0;
+  // Cronologia ricevuta almeno una volta (o fallita): prima di allora la
+  // scheda non mostra né numero né messaggio di cronologia vuota.
+  let historyLoaded = false;
+  let historyFailed = false;
+
+  // ── Schede "Coda" e "Cronologia" ────────────────────────────
+  // La scheda scelta resta finché il pannello è aperto, anche durante i
+  // ridisegni del player; a ogni apertura si riparte da "Coda". Ogni
+  // scheda ricorda il proprio scorrimento. La Cronologia si ridisegna
+  // solo quando è visibile: nella scheda "Coda" si aggiorna il numero.
+  let activeTab = 'queue';
+  let tabQueue = null;
+  let tabHistory = null;
+  let tabQueueCount = null;
+  let tabHistoryCount = null;
+  let queuePane = null;
+  let historyPane = null;
+  let historyDirty = true;
+  let historyCurrentId = null;
+  const paneScroll = { queue: 0, history: 0 };
+  const HISTORY_LIMIT = 300;
   let sortable = null;
   let isPanelOpen = false;
   let isDragging = false;
@@ -127,8 +155,8 @@
   }
 
   // ── Costruzione pannello ────────────────────────────────────
-  // Tre zone: traccia in ascolto (fissa), "Successivi" (riordinabile
-  // via drag) e "Già ascoltati" (richiudibile, chiuso di default).
+  // Intestazione, schede e due aree di scorrimento: "Coda" (traccia in
+  // ascolto, Successivi riordinabili, Precedenti) e "Cronologia".
   function createPanel() {
     const el = document.createElement('div');
     el.id = 'queue-panel';
@@ -138,7 +166,6 @@
     el.innerHTML = [
       '<div class="qp-header">',
         '<span class="qp-title">Coda di riproduzione</span>',
-        '<span class="qp-count" id="qp-count"></span>',
         '<button type="button" class="qp-pin" id="qp-pin" aria-pressed="false" title="Fissa la coda a lato della pagina" aria-label="Fissa la coda a lato della pagina">',
           '<i class="bi bi-pin-angle" aria-hidden="true"></i>',
         '</button>',
@@ -146,7 +173,15 @@
           '<i class="bi bi-x-lg" aria-hidden="true"></i>',
         '</button>',
       '</div>',
-      '<div class="qp-scroll">',
+      '<div class="qp-tabs" role="tablist" aria-label="Coda e cronologia">',
+        '<button type="button" class="qp-tab" id="qp-tab-queue" role="tab" aria-selected="true" aria-controls="qp-pane-queue" tabindex="0">',
+          'Coda <span class="qp-tab-count" id="qp-tab-queue-count"></span>',
+        '</button>',
+        '<button type="button" class="qp-tab" id="qp-tab-history" role="tab" aria-selected="false" aria-controls="qp-pane-history" tabindex="-1">',
+          'Cronologia <span class="qp-tab-count" id="qp-tab-history-count"></span>',
+        '</button>',
+      '</div>',
+      '<div class="qp-scroll" id="qp-pane-queue" role="tabpanel" aria-labelledby="qp-tab-queue">',
         '<div class="qp-now" id="qp-now"></div>',
         '<div class="qp-section-head qp-section-head--next" id="qp-next-head">',
           '<span id="qp-next-label"></span>',
@@ -155,13 +190,17 @@
         '<ul class="qp-list" id="qp-list"></ul>',
         '<div class="qp-empty" id="qp-next-empty" hidden>Nessuna traccia dopo questa.</div>',
         '<div class="qp-undo" id="qp-undo" role="status" hidden></div>',
-        '<details class="qp-history" id="qp-history" hidden>',
-          '<summary class="qp-section-head" id="qp-history-head"></summary>',
-          '<div class="qp-hist-tools" id="qp-hist-tools">',
-            '<button type="button" class="qp-clear" id="qp-history-clear">Cancella cronologia</button>',
-          '</div>',
-          '<ul class="qp-list qp-list--history" id="qp-history-list"></ul>',
+        '<details class="qp-history" id="qp-previous" hidden>',
+          '<summary class="qp-section-head" id="qp-previous-head"></summary>',
+          '<ul class="qp-list qp-list--history" id="qp-previous-list"></ul>',
         '</details>',
+      '</div>',
+      '<div class="qp-scroll qp-scroll--history" id="qp-pane-history" role="tabpanel" aria-labelledby="qp-tab-history" hidden>',
+        '<div class="qp-hist-tools" id="qp-hist-tools" hidden>',
+          '<button type="button" class="qp-clear" id="qp-history-clear">Cancella cronologia</button>',
+        '</div>',
+        '<div class="qp-hist-days" id="qp-history-list"></div>',
+        '<p class="qp-empty qp-hist-empty" id="qp-history-empty" hidden></p>',
       '</div>'
     ].join('');
     document.body.appendChild(el);
@@ -186,8 +225,8 @@
     return img;
   }
 
-  // Riga di coda (successivi o già ascoltati). Le righe dei già
-  // ascoltati riproducibili hanno anche "Rimetti in coda".
+  // Riga della coda attiva (Successivi o Precedenti). Le righe dei
+  // Precedenti riproducibili hanno anche "Rimetti in coda".
   function buildRow(t, i, sortableRow) {
     const li = document.createElement('li');
     li.className = 'qp-item' + (!t.src ? ' qp-unavailable' : '');
@@ -219,7 +258,7 @@
     }
     li.appendChild(meta);
 
-    // Già ascoltata: Player.enqueue() la sposta in fondo ai successivi
+    // Precedente: Player.enqueue() la sposta in fondo ai successivi
     // senza interrompere l'ascolto, poi player:changed ridisegna il pannello.
     if (!sortableRow && t.src && t.id) {
       const rq = document.createElement('button');
@@ -255,6 +294,8 @@
       const go = function () { Player.playTrack(t.id); };
       li.addEventListener('click', function (e) {
         if (e.target.closest('.qp-handle') || e.target.closest('.qp-remove') || e.target.closest('.qp-requeue')) return;
+        // Il render ricrea la riga: non propagare un clic su un nodo rimosso.
+        e.stopPropagation();
         go();
       });
       li.addEventListener('keydown', function (e) {
@@ -265,11 +306,22 @@
     return li;
   }
 
-  function buildHistoryRow(t) {
+  // Riga della Cronologia: ora dell'ascolto (se nota), copertina,
+  // titolo e artista, + con il menu di accodamento.
+  function buildHistoryRow(t, ts) {
     const li = document.createElement('li');
     li.className = 'qp-item' + (!t.src ? ' qp-unavailable' : '');
     if (t.id) li.dataset.trackId = t.id;
     if (!t.src) li.title = 'File audio non disponibile';
+
+    if (ts) {
+      const time = document.createElement('time');
+      time.className = 'qp-time';
+      const d = new Date(ts * 1000);
+      time.dateTime = d.toISOString();
+      time.textContent = clockLabel(d);
+      li.appendChild(time);
+    }
 
     li.appendChild(coverImg(t.cover, 'qp-cover'));
 
@@ -290,14 +342,24 @@
     if (t.src && t.id) {
       const add = document.createElement('button');
       add.type = 'button';
-      add.className = 'qp-requeue';
-      add.title = 'Aggiungi in fondo alla coda';
-      add.setAttribute('aria-label', 'Aggiungi ' + (t.title || 'traccia') + ' in fondo alla coda');
+      add.className = 'qp-requeue qp-history-add';
+      add.title = 'Aggiungi alla coda';
+      add.setAttribute('aria-label', 'Aggiungi ' + (t.title || 'traccia') + ' alla coda');
+      window.GrzQueueMenu.syncAnchor(add, t.id);
       add.innerHTML = '<i class="bi bi-plus-lg" aria-hidden="true"></i>';
       add.addEventListener('click', function (e) {
         e.preventDefault();
         e.stopPropagation();
-        Player.enqueue(Object.assign({}, t, { queueOrigin: 'history' }));
+        window.GrzQueueMenu.request(add, t.id, function (placement) {
+          const result = Player.enqueue(Object.assign({}, t, { queueOrigin: 'history' }), placement);
+          // Il render sincrono del pannello può aver sostituito il bottone.
+          // Le righe stanno nei gruppi per giorno, non direttamente nella lista.
+          const row = Array.from(historyList.querySelectorAll('.qp-item'))
+            .find(li => String(li.dataset.trackId) === String(t.id));
+          const live = row && row.querySelector('.qp-history-add');
+          if (live) window.GrzQueueMenu.feedback(live, result);
+          return live;
+        });
       });
       li.appendChild(add);
 
@@ -328,23 +390,118 @@
     return li;
   }
 
-  function renderHistory(currentId) {
-    historyList.innerHTML = '';
+  // I Precedenti sono posizioni della coda, non eventi di ascolto: non
+  // interrogano né alterano la cronologia. Si mostrano dal più vicino al
+  // brano in ascolto al più lontano, così scendendo si va indietro nel
+  // tempo come nella Cronologia. L'inversione è solo visiva: ogni riga
+  // porta il suo indice reale nella coda (data-q-idx), che usano
+  // rimozione e salto al brano. L'array del Player non cambia.
+  function renderPrevious(cur, isEnded) {
+    previousList.innerHTML = '';
+    const end = Math.min(snapshot.length, Math.max(0, cur + (isEnded ? 1 : 0)));
     let count = 0;
-    history.forEach(function (item) {
-      if (!item || (currentId && item.id === currentId)) return;
-      historyList.appendChild(buildHistoryRow(item));
+    for (let i = end - 1; i >= 0; i--) {
+      if (!snapshot[i]) continue;
+      previousList.appendChild(buildRow(snapshot[i], i, false));
       count++;
+    }
+    previousHead.textContent = 'Precedenti · ' + count;
+    previousBox.hidden = count === 0;
+  }
+
+  // ── Date della Cronologia ───────────────────────────────────
+  // listenedAt arriva in secondi Unix (MediaController); data e ora si
+  // calcolano nel fuso del browser. Niente parsing di stringhe MySQL,
+  // che Safari 15 non legge.
+  function listenedTs(item) {
+    const v = Number(item && item.listenedAt);
+    return Number.isFinite(v) && v > 0 ? v : 0;
+  }
+
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+  function clockLabel(d) {
+    return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+
+  function dayKey(d) {
+    return d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate();
+  }
+
+  function dayLabel(d, now) {
+    if (dayKey(d) === dayKey(now)) return 'Oggi';
+    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    if (dayKey(d) === dayKey(yesterday)) return 'Ieri';
+    let label = d.getDate() + ' ' + d.toLocaleDateString('it-IT', { month: 'long' });
+    if (d.getFullYear() !== now.getFullYear()) label += ' ' + d.getFullYear();
+    return label;
+  }
+
+  // Cronologia: brani in ordine di ascolto, dal più recente, divisi per
+  // giorno. Il brano in ascolto resta fuori, come prima. Il numero della
+  // scheda conta le righe mostrate.
+  function renderHistory(currentId) {
+    historyCurrentId = currentId;
+    const items = history.filter(function (item) {
+      return item && !(currentId && item.id === currentId);
     });
 
-    historyHead.textContent = 'Ascoltati · ' + count;
-    historyBox.hidden = count === 0;
-    historyTools.hidden = count === 0;
+    // Tre casi senza righe: cronologia non disponibile (errore o tabella
+    // assente), cronologia davvero vuota, unico ascolto = brano in ascolto
+    // (escluso dalla vista). Con la cronologia non disponibile la scheda
+    // non mostra "0", che direbbe il falso.
+    const unavailable = historyFailed && !items.length;
+    const onlyCurrent = !items.length && history.some(function (item) {
+      return item && currentId && item.id === currentId;
+    });
+    tabHistoryCount.textContent = historyLoaded && !unavailable ? String(items.length) : '';
+    historyTools.hidden = items.length === 0;
+    historyEmpty.hidden = !historyLoaded || items.length > 0;
+    historyEmpty.textContent = unavailable
+      ? 'Cronologia non disponibile in questo momento.'
+      : (onlyCurrent
+        ? 'L\'unico ascolto salvato è il brano in riproduzione. Comparirà qui quando ne ascolti un altro.'
+        : 'Nessun ascolto salvato. Un brano compare qui dopo una decina di secondi di ascolto.');
+
+    // Scheda nascosta: basta il numero, le righe si ricostruiscono
+    // quando la scheda viene aperta.
+    if (activeTab !== 'history') {
+      historyDirty = true;
+      return;
+    }
+    historyDirty = false;
+
+    historyList.innerHTML = '';
+    const now = new Date();
+    let groupKey = null;
+    let ul = null;
+    items.forEach(function (item) {
+      const ts = listenedTs(item);
+      const d = ts ? new Date(ts * 1000) : null;
+      const key = d ? dayKey(d) : '';
+      if (!ul || key !== groupKey) {
+        groupKey = key;
+        const group = document.createElement('section');
+        group.className = 'qp-day';
+        if (d) {
+          const label = document.createElement('h3');
+          label.className = 'qp-day-label';
+          label.textContent = dayLabel(d, now);
+          group.appendChild(label);
+        }
+        ul = document.createElement('ul');
+        ul.className = 'qp-list qp-list--log';
+        group.appendChild(ul);
+        historyList.appendChild(group);
+      }
+      ul.appendChild(buildHistoryRow(item, ts));
+    });
   }
 
   function loadHistory() {
     if (historyLoading || typeof BASE_URL === 'undefined') return;
     historyLoading = true;
+    const revision = historyRevision;
 
     fetch(BASE_URL + '/index.php?route=media/history', {
       headers: { 'X-Requested-With': 'XMLHttpRequest' },
@@ -352,15 +509,30 @@
     })
       .then(function (response) { return response.ok ? response.json() : null; })
       .then(function (data) {
-        if (!data || !Array.isArray(data.tracks)) return;
+        if (revision !== historyRevision) return;
+        // ok:false o available:false (tabella non ancora migrata): la
+        // cronologia non è disponibile, non è vuota.
+        if (!data || data.ok === false || data.available === false || !Array.isArray(data.tracks)) {
+          throw new Error('cronologia non disponibile');
+        }
         history = data.tracks.slice(0, HISTORY_LIMIT);
+        historyLoaded = true;
+        historyFailed = false;
         if (isPanelOpen) render();
       })
       .catch(function () {
-        // La coda continua a funzionare anche se la cronologia non è disponibile.
+        if (revision !== historyRevision) return;
+        // La coda continua a funzionare anche se la cronologia non è
+        // disponibile; la scheda lo dice invece di restare vuota.
+        historyLoaded = true;
+        historyFailed = true;
+        if (isPanelOpen) render();
       })
       .then(function () {
         historyLoading = false;
+        // Al massimo una GET in volo. Se nel frattempo è arrivato un
+        // ascolto o una cancellazione, rileggi lo stato dal server.
+        if (revision !== historyRevision && isPanelOpen) loadHistory();
       });
   }
 
@@ -372,7 +544,9 @@
       .then(function (response) { return response.ok ? response.json() : null; })
       .then(function (data) {
         if (!data || !data.ok) return;
+        historyRevision++;
         history = [];
+        historyFailed = false;
         if (isPanelOpen) render();
       })
       .catch(function () {
@@ -384,8 +558,12 @@
     const detail = e.detail || {};
     const track = detail.track;
     if (!track || !track.id) return;
+    // Solo l'ora registrata dal server: senza, la riga non mostra un orario.
+    const at = Number(detail.listenedAt);
+    const listenedAt = Number.isFinite(at) && at > 0 ? at : null;
 
-    history = [Object.assign({}, track)].concat(
+    historyRevision++;
+    history = [Object.assign({}, track, { listenedAt: listenedAt })].concat(
       history.filter(function (item) { return item && item.id !== track.id; })
     ).slice(0, HISTORY_LIMIT);
 
@@ -405,14 +583,18 @@
     if (!snapshot.length) {
       dropUndo();
       listEl.innerHTML = '';
+      previousList.innerHTML = '';
+      previousBox.hidden = true;
       historyList.innerHTML = '';
+      historyDirty = true;
       nowEl.innerHTML = '';
       if (isPanelOpen) close();
       return;
     }
 
     const playable = snapshot.filter(function (t) { return t && t.src; }).length;
-    countEl.textContent = playable + (playable === 1 ? ' traccia' : ' tracce');
+    tabQueueCount.textContent = String(playable);
+    tabQueue.setAttribute('aria-label', 'Coda, ' + playable + (playable === 1 ? ' traccia' : ' tracce'));
 
     const audio = document.getElementById('global-audio');
     const isPaused = !audio || audio.paused;
@@ -430,7 +612,7 @@
     const t = snapshot[cur];
     if (isEnded) {
       // Coda finita: niente traccia in testa, né icona né copertina.
-      // L'ultima traccia torna tra i "Già ascoltati". trackId vuoto:
+      // L'ultima traccia torna nei Precedenti e, se registrata, in Cronologia. trackId vuoto:
       // alla ripresa la sezione si ricostruisce da capo.
       nowEl.innerHTML = '';
       nowEl.dataset.trackId = '';
@@ -497,7 +679,7 @@
     }
     }
 
-    // ── Successivi (riordinabili) e già ascoltati
+    // ── Successivi (riordinabili), Precedenti e Cronologia
     const start = cur >= 0 ? cur + 1 : 0;
     listEl.innerHTML = '';
 
@@ -517,6 +699,7 @@
     nextEmpty.hidden = nextCount > 0 || !!undo || isEnded;
     undoEl.hidden = !undo;
 
+    renderPrevious(cur, isEnded);
     renderHistory(t && !isEnded ? t.id : null);
 
     initSortable();
@@ -638,9 +821,60 @@
     });
   }
 
+  // ── Schede ──────────────────────────────────────────────────
+  function applyTabs() {
+    const onQueue = activeTab === 'queue';
+    tabQueue.setAttribute('aria-selected', onQueue ? 'true' : 'false');
+    tabHistory.setAttribute('aria-selected', onQueue ? 'false' : 'true');
+    tabQueue.tabIndex = onQueue ? 0 : -1;
+    tabHistory.tabIndex = onQueue ? -1 : 0;
+    queuePane.hidden = !onQueue;
+    historyPane.hidden = onQueue;
+  }
+
+  function selectTab(name, focus) {
+    if (name !== 'queue' && name !== 'history') return;
+    const btn = name === 'queue' ? tabQueue : tabHistory;
+    if (name !== activeTab) {
+      // Un menu aperto nella scheda che si nasconde non ha più senso
+      if (window.GrzQueueMenu) window.GrzQueueMenu.closeWithin(panel);
+      paneScroll[activeTab] = (activeTab === 'queue' ? queuePane : historyPane).scrollTop;
+      activeTab = name;
+      applyTabs();
+      if (name === 'history' && historyDirty) renderHistory(historyCurrentId);
+      (name === 'queue' ? queuePane : historyPane).scrollTop = paneScroll[name];
+    }
+    if (focus) btn.focus();
+  }
+
+  // Frecce, Inizio e Fine spostano la scheda (WAI-ARIA tabs). Lo spazio
+  // resta al gestore globale di app.js, come su tutti i pulsanti: play o
+  // pausa, e la scheda perde il focus (niente contorno acceso).
+  function onTabsKeydown(e) {
+    let target = null;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      target = activeTab === 'queue' ? 'history' : 'queue';
+    } else if (e.key === 'Home') {
+      target = 'queue';
+    } else if (e.key === 'End') {
+      target = 'history';
+    }
+    if (!target) return;
+    e.preventDefault();
+    selectTab(target, true);
+  }
+
   // ── Apertura / chiusura ─────────────────────────────────────
   function open() {
     isPanelOpen = true;
+    // Ogni apertura parte da "Coda", in cima a entrambe le schede
+    activeTab = 'queue';
+    paneScroll.queue = 0;
+    paneScroll.history = 0;
+    historyDirty = true;
+    applyTabs();
+    queuePane.scrollTop = 0;
+    historyPane.scrollTop = 0;
     panel.classList.add('is-open');
     render();
     loadHistory();
@@ -650,6 +884,7 @@
   }
 
   function close() {
+    if (window.GrzQueueMenu) window.GrzQueueMenu.closeWithin(panel);
     isPanelOpen = false;
     panel.classList.remove('is-open');
     const btn = document.getElementById('sp-queue');
@@ -665,18 +900,29 @@
   function init() {
     panel = createPanel();
     listEl = document.getElementById('qp-list');
-    countEl = document.getElementById('qp-count');
     nowEl = document.getElementById('qp-now');
     nextHead = document.getElementById('qp-next-head');
     nextLabel = document.getElementById('qp-next-label');
     clearBtn = document.getElementById('qp-clear');
     nextEmpty = document.getElementById('qp-next-empty');
     undoEl = document.getElementById('qp-undo');
-    historyBox = document.getElementById('qp-history');
-    historyHead = document.getElementById('qp-history-head');
+    previousBox = document.getElementById('qp-previous');
+    previousHead = document.getElementById('qp-previous-head');
+    previousList = document.getElementById('qp-previous-list');
     historyList = document.getElementById('qp-history-list');
     historyTools = document.getElementById('qp-hist-tools');
     historyClearBtn = document.getElementById('qp-history-clear');
+    historyEmpty = document.getElementById('qp-history-empty');
+    tabQueue = document.getElementById('qp-tab-queue');
+    tabHistory = document.getElementById('qp-tab-history');
+    tabQueueCount = document.getElementById('qp-tab-queue-count');
+    tabHistoryCount = document.getElementById('qp-tab-history-count');
+    queuePane = document.getElementById('qp-pane-queue');
+    historyPane = document.getElementById('qp-pane-history');
+
+    tabQueue.addEventListener('click', function () { selectTab('queue', false); });
+    tabHistory.addEventListener('click', function () { selectTab('history', false); });
+    panel.querySelector('.qp-tabs').addEventListener('keydown', onTabsKeydown);
 
     document.getElementById('qp-close').addEventListener('click', close);
     document.getElementById('qp-pin').addEventListener('click', togglePin);
@@ -690,6 +936,7 @@
       clearHistory();
     });
     document.addEventListener('player:listened', onListened);
+    document.addEventListener('player:queue-replaced', dropUndo);
 
     isPinned = readPinned();
     applyDock();
@@ -738,7 +985,7 @@
     // ESC chiude il pannello (solo se aperto)
     // (con la coda agganciata Esc è lasciato a modali e menu)
     document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape' && isPanelOpen && !isDocked()) close();
+      if (e.key === 'Escape' && !e.defaultPrevented && isPanelOpen && !isDocked()) close();
     });
 
     // Click fuori dal pannello → chiudi (ma non sul bottone che lo apre)
@@ -747,8 +994,13 @@
     document.addEventListener('click', function (e) {
       if (!isPanelOpen) return;
       if (isDocked()) return;
-      if (panel.contains(e.target)) return;
+      if (panel.contains(e.target) || e.grzQueueMenuDismissed) return;
+      if (document.querySelector('#grz-replace-queue[open]')) return;
       if (e.target.closest('#sp-queue')) return;
+      // Clic generato da tastiera sui comandi del player (detail 0): è la
+      // barra spaziatrice di app.js, che preme play/pausa anche quando il
+      // focus è su un pulsante del pannello. Non è un clic fuori.
+      if (e.detail === 0 && e.target.closest('#sticky-player')) return;
       close();
     });
   }

@@ -14,9 +14,11 @@ var PlaylistPlayer = (function () {
    *
    * @param {number} playlistId  - ID della playlist nel database
    * @param {number} [startIndex=0] - Indice (0-based) da cui iniziare
+   * @param {number} [trackId] - Traccia scelta dalla pagina, risolta sui dati del server
    */
-  function load(playlistId, startIndex) {
+  function load(playlistId, startIndex, trackId) {
     if (!playlistId) return;
+    var request = Player.beginLoadRequest();
 
     fetch(BASE_URL + '/index.php?route=playlists/api-tracks/' + playlistId, {
       headers: { 'X-Requested-With': 'XMLHttpRequest' }
@@ -26,6 +28,7 @@ var PlaylistPlayer = (function () {
         return r.json();
       })
       .then(function (data) {
+        if (!Player.isLoadRequestCurrent(request)) return;
         if (!data.tracks || data.tracks.length === 0) {
           console.warn('[PlaylistPlayer] Playlist vuota o senza dati.');
           return;
@@ -55,13 +58,24 @@ var PlaylistPlayer = (function () {
           ? startIndex
           : 0;
 
-        _activePlaylistId = playlistId;
+        // Dalla scheda playlist la scelta è per ID, non per indice DOM:
+        // dopo un riordino o una rimozione l'indice della riga può essere obsoleto.
+        if (trackId !== undefined) {
+          idx = data.tracks.findIndex(function (t) {
+            return t && String(t.id) === String(trackId);
+          });
+          // Se la traccia non è più riproducibile, non sostituire la coda.
+          if (idx === -1 || !data.tracks[idx].src) return;
+        }
 
-        // Contesto playlist nel player sticky PRIMA di Player.load():
-        // updateUI() legge il nome della playlist per le etichette
-        // "in ascolto da …" nelle altre liste.
-        setPlayerContext(playlistId, data.name || '');
-        Player.load(albumLike, idx);
+        // Il contesto cambia soltanto quando il Player accetta il caricamento.
+        Player.load(albumLike, idx, {
+          request: request,
+          beforeStart: function () {
+            _activePlaylistId = playlistId;
+            setPlayerContext(playlistId, data.name || '');
+          }
+        });
       })
       .catch(function (err) {
         console.error('[PlaylistPlayer] Errore caricamento:', err);

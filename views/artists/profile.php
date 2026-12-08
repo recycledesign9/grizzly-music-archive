@@ -791,6 +791,7 @@ if (!function_exists('artistLedgerFormatKey')) {
         return;
       }
 
+      var request = Player.beginLoadRequest();
       btn.disabled = true;
       fetch(BASE + '/index.php?route=albums/player-data/' + encodeURIComponent(id), {
           headers: {
@@ -803,7 +804,7 @@ if (!function_exists('artistLedgerFormatKey')) {
         .then(function(data) {
           if (data && data.ok && data.album && data.album.tracks && data.album.tracks.length) {
             playCache[id] = data.album;
-            Player.load(data.album);
+            if (isCurrentPage()) Player.load(data.album, 0, { request: request });
           }
         })
         .catch(function() {})

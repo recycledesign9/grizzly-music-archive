@@ -541,13 +541,7 @@ var InstantMix = (function () {
   function playFrom(index) {
     if (!state.tracks.length || typeof Player === 'undefined') return;
 
-    // Toglie il contesto di un'eventuale playlist precedente, poi scrive
-    // quello del mix: Player.load() con id null non lo tocca.
-    if (window.PlaylistPlayer && typeof window.PlaylistPlayer.clearContext === 'function') {
-      window.PlaylistPlayer.clearContext();
-    }
-    setContext(state.mix.label);
-
+    var label = state.mix.label;
     var tracks = playerTracks();
     Player.load({
       id: null,
@@ -555,7 +549,16 @@ var InstantMix = (function () {
       cover: tracks[0].cover || '',
       artist: '',
       tracks: tracks
-    }, index);
+    }, index, {
+      source: 'mix',
+      beforeStart: function () {
+        // Nessuna modifica al contesto precedente prima della conferma.
+        if (window.PlaylistPlayer && typeof window.PlaylistPlayer.clearContext === 'function') {
+          window.PlaylistPlayer.clearContext();
+        }
+        setContext(label);
+      }
+    });
   }
 
   function enqueueAll() {

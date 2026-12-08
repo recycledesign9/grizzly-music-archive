@@ -455,7 +455,7 @@ class MediaController
     // ----------------------------------------------------------
     // Cronologia ascolti
     // ----------------------------------------------------------
-    private const HISTORY_LIMIT = 100;
+    private const HISTORY_LIMIT = 300;
 
     /** GET JSON: ultimi brani ascoltati, dal più recente. */
     private function historyList(): void
@@ -469,6 +469,7 @@ class MediaController
             $stmt = $db->query("
                 SELECT
                     h.track_id,
+                    UNIX_TIMESTAMP(h.listened_at) AS listened_ts,
                     t.title,
                     t.position,
                     al.id AS album_id,
@@ -508,6 +509,10 @@ class MediaController
                 'cover'   => $this->historyCover($row['cover_local'] ?? null, $row['cover_url'] ?? null),
                 'artist'  => (string)$row['artist_name'],
                 'albumId' => (int)$row['album_id'],
+                // Istante dell'ascolto in secondi Unix: il browser lo mostra
+                // nell'ora locale. UNIX_TIMESTAMP() vale con qualsiasi fuso
+                // della sessione MySQL (MAMP o Docker in UTC).
+                'listenedAt' => isset($row['listened_ts']) ? (int)$row['listened_ts'] : null,
             ];
         }
 
@@ -528,6 +533,8 @@ class MediaController
             $this->jsonResponse(['ok' => false, 'error' => 'Traccia mancante'], 400);
         }
 
+        $listenedAt = 0;
+
         try {
             $db = Database::getInstance();
 
@@ -544,7 +551,7 @@ class MediaController
             ");
             $stmt->execute([':track_id' => $trackId]);
 
-            // Mantiene soltanto i 100 ascolti più recenti.
+            // Mantiene soltanto i 300 ascolti più recenti.
             $edge = $db->query("
                 SELECT id, listened_at
                 FROM listening_history
@@ -564,12 +571,17 @@ class MediaController
                     ':id'       => (int)$edge['id'],
                 ]);
             }
+
+            // Istante appena registrato, per la Cronologia del pannello coda
+            $ts = $db->prepare('SELECT UNIX_TIMESTAMP(listened_at) FROM listening_history WHERE track_id = :id ORDER BY listened_at DESC LIMIT 1');
+            $ts->execute([':id' => $trackId]);
+            $listenedAt = (int)$ts->fetchColumn();
         } catch (PDOException $e) {
             error_log('[history] ' . $e->getMessage());
             $this->jsonResponse(['ok' => false, 'error' => 'Cronologia non disponibile'], 500);
         }
 
-        $this->jsonResponse(['ok' => true]);
+        $this->jsonResponse(['ok' => true, 'listenedAt' => $listenedAt > 0 ? $listenedAt : null]);
     }
 
     /** POST: registra un ascolto valido (separato dalla cronologia). */

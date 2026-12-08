@@ -4519,6 +4519,7 @@ html[data-bs-theme="dark"] .qp-panel {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
   padding-bottom: 8px;
   scrollbar-width: thin;
   scrollbar-color: var(--qp-line) transparent;
@@ -4899,6 +4900,121 @@ html[data-bs-theme="dark"] .sticky-player {
   .qp-item,
   .qp-remove,
   .qp-history > summary::after {
+    transition: none;
+  }
+}
+
+/* ── CP-QUEUE.04 — Schede "Coda" e "Cronologia" ──────────────
+   La Cronologia è un registro a sé: sta in una scheda separata dalla
+   coda della sessione. Le schede restano ferme sopra le due aree di
+   scorrimento, che scorrono ciascuna per conto proprio. */
+.qp-tabs {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+  margin: 10px 12px 4px;
+  padding: 3px;
+  border: 1px solid var(--qp-line);
+  border-radius: 10px;
+}
+.qp-tab {
+  display: inline-flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--qp-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.qp-tab:hover {
+  color: var(--qp-text);
+}
+.qp-tab[aria-selected="true"] {
+  background: rgba(242, 240, 236, 0.1);
+  color: var(--qp-text);
+}
+html[data-bs-theme="dark"] .qp-tab[aria-selected="true"] {
+  background: rgba(230, 234, 240, 0.09);
+}
+.qp-tab:focus-visible {
+  outline: 2px solid var(--grz-accent, #f5b400);
+  outline-offset: -2px;
+}
+.qp-tab-count {
+  font-family: var(--grz-font-data, ui-monospace, monospace);
+  font-size: 0.75rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--qp-muted);
+}
+.qp-tab[aria-selected="true"] .qp-tab-count {
+  color: var(--grz-accent, #f5b400);
+}
+@media (pointer: coarse) {
+  .qp-tab {
+    min-height: 40px;
+  }
+}
+.qp-scroll[hidden] {
+  display: none;
+}
+
+/* Cronologia: "Cancella cronologia" a destra, poi i gruppi per giorno */
+.qp-scroll--history .qp-hist-tools {
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 16px 2px;
+}
+.qp-scroll--history .qp-hist-tools[hidden] {
+  display: none;
+}
+.qp-scroll--history .qp-hist-tools .qp-clear {
+  flex-shrink: 0;
+  font-size: 0.75rem;
+}
+.qp-day-label {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 12px 16px 4px;
+  background: var(--qp-bg);
+  font-family: inherit;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--qp-muted);
+}
+.qp-list--log .qp-item {
+  gap: 10px;
+  min-height: 46px;
+}
+.qp-list--log .qp-cover {
+  width: 32px;
+  height: 32px;
+}
+.qp-time {
+  flex: 0 0 2.6rem;
+  font-family: var(--grz-font-data, ui-monospace, monospace);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--qp-muted);
+}
+.qp-hist-empty {
+  margin: 0;
+  padding: 16px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .qp-tab {
     transition: none;
   }
 }
@@ -8904,7 +9020,7 @@ html[data-bs-theme] .album-hero-play:hover {
 
 /* Pulsanti circolari della riga: play, coda, YouTube, menu */
 #tracklistPlayer .btn-track-play,
-#tracklistPlayer .btn-enqueue-track,
+#tracklistPlayer .btn-enqueue-track:where(:not(.dropdown-item)),
 #tracklistPlayer .btn-yt,
 #tracklistPlayer .track-menu-toggle {
   display: inline-flex;
@@ -8932,7 +9048,7 @@ html[data-bs-theme] .album-hero-play:hover {
   color: var(--grz-on-accent, #1a1300);
 }
 /* Aggiungi alla coda */
-#tracklistPlayer .btn-enqueue-track:hover {
+#tracklistPlayer .btn-enqueue-track:where(:not(.dropdown-item)):hover {
   border-color: var(--grz-accent, #f5b400);
   color: var(--grz-accent-ink, #855800);
 }
@@ -8981,7 +9097,7 @@ html[data-bs-theme] .album-hero-play:hover {
   color: inherit;
 }
 /* Feedback dei pulsanti coda con la nuova forma */
-#tracklistPlayer .btn-enqueue-track.enqueue-ok {
+#tracklistPlayer .btn-enqueue-track:where(:not(.dropdown-item)).enqueue-ok {
   border-color: var(--bs-success);
   color: var(--bs-success);
 }
@@ -11190,5 +11306,174 @@ html[data-bs-theme="light"] .grz-cover__empty .grz-vinyl {
     body.qp-docked .grz-album > .row > .album-detail-sidebar .album-desc-text {
       font-size: clamp(0.98rem, 0.725rem + 0.4vw, 1rem);
     }
+  }
+}
+
+
+/* CP-QUEUE.02 — Conferma sostituzione coda (solo il nuovo dialogo).
+   CP-QUEUE.04-D1 — solo impaginazione: fascia titolo, testo, fascia pulsanti.
+   Markup e testi invariati (app.js non cambia). */
+.grz-replace-queue {
+  width: min(440px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  margin: auto;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 14px;
+  background: var(--bs-body-bg);
+  color: var(--bs-body-color);
+  font-family: var(--grz-font-ui);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, .45);
+}
+.grz-replace-queue::backdrop { background: rgba(10, 14, 20, .62); }
+.grz-replace-queue h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 20px 22px 0;
+  font-family: var(--grz-font-title);
+  font-size: 1.2rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--bs-emphasis-color);
+}
+html[data-bs-theme] .grz-replace-queue h2 { letter-spacing: -.01em; }
+/* Icona coda disegnata in CSS (maschera), colore dal token ambra. */
+.grz-replace-queue h2::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  background-color: var(--grz-accent-ink);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round'%3E%3Crect x='2.5' y='3' width='5' height='5' rx='1.2'/%3E%3Crect x='2.5' y='12' width='5' height='5' rx='1.2'/%3E%3Cpath d='M10.5 4.2h7M10.5 7h4.5M10.5 13.2h7M10.5 16h4.5'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round'%3E%3Crect x='2.5' y='3' width='5' height='5' rx='1.2'/%3E%3Crect x='2.5' y='12' width='5' height='5' rx='1.2'/%3E%3Cpath d='M10.5 4.2h7M10.5 7h4.5M10.5 13.2h7M10.5 16h4.5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.grz-replace-queue p { margin: 0; padding: 0 22px; }
+.grz-replace-queue #grz-replace-count {
+  margin-top: 12px;
+  font-size: .95rem;
+  color: var(--bs-body-color);
+}
+.grz-replace-queue #grz-replace-message {
+  margin-top: 6px;
+  font-size: .875rem;
+  line-height: 1.5;
+  color: var(--bs-secondary-color);
+}
+.grz-replace-queue #grz-replace-count:empty + #grz-replace-message { margin-top: 12px; } /* senza conteggio */
+.grz-replace-queue p:empty { display: none; }
+.grz-replace-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--bs-border-color);
+  background: var(--bs-tertiary-bg);
+}
+.grz-replace-actions .btn {
+  font-size: .875rem;
+  font-weight: 500;
+  padding: .45rem 1rem;
+  border-radius: 10px;
+}
+.grz-replace-actions [data-replace-cancel] {
+  --bs-btn-color: var(--bs-body-color);
+  --bs-btn-border-color: var(--grz-field-border);
+  --bs-btn-hover-color: var(--bs-body-color);
+  --bs-btn-hover-bg: rgba(var(--bs-body-color-rgb), .08);
+  --bs-btn-hover-border-color: var(--grz-field-border);
+  --bs-btn-active-color: var(--bs-body-color);
+  --bs-btn-active-bg: rgba(var(--bs-body-color-rgb), .12);
+  --bs-btn-active-border-color: var(--grz-field-border);
+}
+/* Focus da tastiera: anello ambra Grizzly al posto dell'alone grigio Bootstrap. */
+.grz-replace-actions .btn:focus-visible {
+  outline: 2px solid var(--grz-accent);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+@media (max-width: 575.98px) {
+  .grz-replace-queue h2 { padding: 18px 18px 0; font-size: 1.125rem; }
+  .grz-replace-queue p { padding: 0 18px; }
+  /* Pulsanti in colonna, conferma in alto; nel DOM Annulla resta primo (focus iniziale). */
+  .grz-replace-actions { flex-direction: column-reverse; padding: 12px 14px 14px; }
+  .grz-replace-actions .btn { width: 100%; padding: .6rem 1rem; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .grz-replace-queue[open] { animation: grz-replace-in .16s ease-out; }
+}
+@keyframes grz-replace-in {
+  from { opacity: 0; transform: translateY(6px) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
+
+/* CP-QUEUE.03 — Menu di accodamento, senza alterare la struttura della coda. */
+.grz-queue-placement {
+  position: fixed;
+  z-index: 1055;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  padding: 5px;
+  border: 1px solid var(--bs-border-color, #d0d5dd);
+  border-radius: 9px;
+  background: var(--bs-body-bg, #fff);
+  color: var(--bs-body-color, #212529);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.22);
+}
+.grz-queue-placement.is-queue {
+  background: #1c1b19;
+  color: #f2f0ec;
+  border-color: rgba(242, 240, 236, 0.18);
+}
+html[data-bs-theme="dark"] .grz-queue-placement.is-queue {
+  background: #17212f;
+  color: #e6eaf0;
+  border-color: rgba(230, 234, 240, 0.18);
+}
+.grz-queue-placement > button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  min-height: 36px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 5px;
+  font-size: 0.875rem;
+  background: transparent;
+  color: inherit;
+}
+.grz-queue-placement > button:hover,
+.grz-queue-placement > button:focus-visible {
+  background: rgba(245, 180, 0, 0.14);
+}
+.grz-queue-placement > button:focus-visible {
+  outline: 2px solid #d99a00;
+  outline-offset: -2px;
+}
+.qp-history-add.enqueue-ok { color: #6ee7a1; opacity: 1; }
+.qp-history-add.enqueue-dup { color: #f5b400; opacity: 1; animation: enqueue-dup-pulse 0.35s ease 2; }
+@media (prefers-reduced-motion: reduce) {
+  .qp-history-add.enqueue-dup { animation: none; }
+}
+
+/* CP-QUEUE.03-R1 — Le azioni nel menu mobile non sono pulsanti circolari. */
+@media (max-width: 767.98px) {
+  #tracklistPlayer .track-menu-list:has([data-queue-placement]) {
+    width: max-content;
+    max-width: calc(100vw - 24px);
+  }
+  #tracklistPlayer .track-menu-list .dropdown-item[data-queue-placement] {
+    width: 100%;
+    white-space: normal;
+  }
+  #tracklistPlayer .track-menu-list .dropdown-item[data-queue-placement] i {
+    flex: 0 0 16px;
   }
 }

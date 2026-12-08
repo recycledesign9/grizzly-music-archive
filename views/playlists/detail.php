@@ -427,10 +427,10 @@ if ($totalSec > 0) {
     var listContainer = document.getElementById('playlistTrackList');
 
     /* ---------- Delegation: Play / Pause per traccia singola ----------
-       FONTE UNICA DI VERITA': usa sempre Player.getPlaylist() corrente.
-       - Caso 1: traccia già attiva → toggle pause/play (no fetch)
-       - Caso 2: playlist caricata → Player.playTrack(id) (no fetch, usa queue corrente)
-       - Caso 3: playlist non attiva → PlaylistPlayer.load() (fetch + ricarica)
+       - Traccia corrente nello stesso contesto: toggle pause/play (no fetch).
+       - Altra traccia: ricarica la playlist salvata a partire dall'ID scelto.
+         Player.load() protegge la coda attiva prima di sostituirla.
+       Il salto nella coda corrente resta un'azione del pannello coda.
     ------------------------------------------------------------------ */
     if (listContainer) {
       listContainer.addEventListener('click', function(e) {
@@ -468,21 +468,9 @@ if ($totalSec > 0) {
           return;
         }
 
-        // Caso 2: playlist già caricata → usa queue corrente (aggiornata da reorder/add)
-        if (isThisPlaylist && typeof Player !== 'undefined' &&
-          typeof Player.getPlaylist === 'function') {
-          var queue = Player.getPlaylist();
-          for (var i = 0; i < queue.length; i++) {
-            if (queue[i] && queue[i].id === clickedTrackId) {
-              Player.playTrack(clickedTrackId);
-              return;
-            }
-          }
-        }
-
-        // Caso 3: playlist non attiva o traccia non in queue → ricarica
-        var clickedIndex = parseInt(btn.dataset.index, 10);
-        PlaylistPlayer.load(PLAYLIST_ID, clickedIndex);
+        // La scheda rappresenta la playlist salvata, non la coda temporanea.
+        // Il caricamento risolve l'ID sul nuovo ordine restituito dal server.
+        PlaylistPlayer.load(PLAYLIST_ID, undefined, clickedTrackId);
       });
     }
 
@@ -558,12 +546,7 @@ if ($totalSec > 0) {
         } else if (isThisPlaylist && aud && aud.paused && aud.src) {
           aud.play();
         } else {
-          var btn = document.getElementById('btnPlayAll');
-          if (btn) {
-            btn.innerHTML = '<i class="bi bi-pause-fill me-1"></i>In riproduzione';
-            btn.classList.remove('btn-success');
-            btn.classList.add('btn-warning');
-          }
+          // Gli eventi audio aggiornano il pulsante solo a riproduzione avviata.
           PlaylistPlayer.load(PLAYLIST_ID);
         }
       };
