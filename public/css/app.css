@@ -4992,7 +4992,20 @@ html[data-bs-theme="dark"] .qp-tab[aria-selected="true"] {
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--qp-muted);
+  color: var(--grz-accent, #f5b400);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.qp-day-label::after {
+  content: "";
+  flex: 1 1 0;
+  min-width: 0;
+  height: 1px;
+  background: var(--qp-line);
+}
+.qp-scroll--history .qp-day + .qp-day {
+  margin-top: 8px;
 }
 .qp-list--log .qp-item {
   gap: 10px;
