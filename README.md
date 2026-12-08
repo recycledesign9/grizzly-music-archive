@@ -31,10 +31,13 @@
 **Listening**
 
 - Sticky audio player for MP3 and FLAC: single-row layout, repeat (queue or track), remaining time, minute ruler and an editable play queue
+- Separate Queue and History tabs, with independent scrolling and counts; previous tracks are shown separately from upcoming tracks
+- Confirmation before replacing a playlist, Instant Mix or customised queue with playable tracks still remaining
+- Individual tracks from album tracklists and listening history can play next or be added to the end of the queue; redundant placement choices are skipped
 - **Instant Mix**: pick genres, a period and a number of tracks, and Grizzly builds a varied mix from the files in your archive, ready to play and optionally saved as a playlist
 - Playlists with drag-and-drop ordering
 - Download playlists as streamed ZIP archives (including ZIP64 for archives larger than 4 GB), with MP3/FLAC files in playlist order and an M3U8 playlist; no temporary archive or additional PHP ZIP extension required
-- Persistent listening history of the latest 100 distinct tracks, with immediate replay without rewinding the active queue and a separate action to add tracks to the end of the queue
+- Persistent listening history of the latest 300 distinct tracks, grouped by date with local listening times when available; replay a track immediately without rewinding the active queue, or add it to the queue
 - Persistent play counts for local audio: a play is counted after half the track duration or four minutes of actual playback, whichever comes first
 - Tracklists can display duration or play counts, with a saved preference
 - Listening statistics on the collection overview: total plays, distinct tracks and artists, and the most listened-to artists and tracks
@@ -180,24 +183,34 @@ Check that backups are nonempty and readable. External music indexed in place is
 
 Read the release notes before updating. Database migrations, if required, must be run separately and **only** on existing databases; fresh installations already load `docker/db/01_schema.sql`.
 
-For version 0.6.5, apply the current cumulative migration `docker/db/migrations/grizzly_0.6.5_migration.sql` when upgrading an existing installation from a supported earlier version (0.4.0 through 0.6.4, as listed in the migration header). It adds persistent track play counts and includes the previous migration steps. Earlier migration files remain available in their release tags and do not need to be applied separately. Existing listening history is retained; play counts start without retroactive data. Never import `01_schema.sql` over an existing database.
+**Version 0.6.6 requires no database migration when upgrading from 0.6.5.** The listening history limit increases to 300 distinct tracks without changing the database schema. Existing history is retained and previously removed entries are not recovered.
+
+When upgrading an existing installation from a supported earlier version (0.4.0 through 0.6.4, as listed in the migration header), apply the current cumulative migration `docker/db/migrations/grizzly_0.6.5_migration.sql` if it has not already been applied. It adds persistent track play counts and includes the previous migration steps. Earlier migration files remain available in their release tags and do not need to be applied separately. Existing listening history is retained; play counts start without retroactive data. Never import `01_schema.sql` over an existing database.
 
 ```bash
 # Stop only the app and worker; leave MySQL running.
 docker compose stop app worker
 git pull --ff-only
-# When upgrading an existing database to 0.6.5, apply the cumulative migration:
+```
+
+**Only for an existing database that still requires the 0.6.5 cumulative migration** (skip this block when upgrading from 0.6.5):
+
+```bash
 docker compose exec -T db sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"' < docker/db/migrations/grizzly_0.6.5_migration.sql
-# Proceed only if the migration completed successfully.
+```
+
+If a migration was required, proceed only after it completed successfully. Rebuild the shared image and recreate the application services without recreating MySQL:
+
+```bash
 docker compose build app
-docker compose up -d --no-deps app worker
+docker compose up -d --no-deps --force-recreate app worker
 docker compose ps
 docker compose exec -T app php -v
 docker compose exec -T worker php -v
 docker compose exec -T app php -i | grep session.upload_progress.enabled
 ```
 
-Verify the dashboard, album editing, MP3/FLAC playback and automatic scanner. `session.upload_progress.enabled` should be `Off`. **Never run `docker compose down -v`** on an installation containing real data, and do not remove or replace database volumes during a PHP update.
+Verify the dashboard, album editing, MP3/FLAC playback, queue controls, listening history and automatic scanner. `session.upload_progress.enabled` should be `Off`. **Never run `docker compose down -v`** on an installation containing real data, and do not remove or replace database volumes during a PHP update.
 
 ---
 
@@ -312,7 +325,7 @@ grizzly-music-archive/
 | `genres`, `labels`    | Genres and record labels                                        |
 | `tracks`              | Tracklists with duration and cached YouTube ID                  |
 | `audio_files`         | Uploaded audio and external audio indexed in place              |
-| `listening_history`   | Recent listening history, capped at 100 distinct tracks         |
+| `listening_history`   | Recent listening history, capped at 300 distinct tracks         |
 | `track_plays`         | Persistent qualified playback events, linked to tracks          |
 | `playlists`, `playlist_tracks` | Playlists and their ordered tracks                     |
 | `media_scan_ignored`  | Source folders of albums deleted from Grizzly, never re-imported |
