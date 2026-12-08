@@ -183,7 +183,7 @@ Check that backups are nonempty and readable. External music indexed in place is
 
 Read the release notes before updating. Database migrations, if required, must be run separately and **only** on existing databases; fresh installations already load `docker/db/01_schema.sql`.
 
-**Version 0.6.6 requires no database migration when upgrading from 0.6.5.** The listening history limit increases to 300 distinct tracks without changing the database schema. Existing history is retained and previously removed entries are not recovered.
+**Version 0.7.0 requires no database migration when upgrading from 0.6.5.** The listening history limit increases to 300 distinct tracks without changing the database schema. Existing history is retained and previously removed entries are not recovered.
 
 When upgrading an existing installation from a supported earlier version (0.4.0 through 0.6.4, as listed in the migration header), apply the current cumulative migration `docker/db/migrations/grizzly_0.6.5_migration.sql` if it has not already been applied. It adds persistent track play counts and includes the previous migration steps. Earlier migration files remain available in their release tags and do not need to be applied separately. Existing listening history is retained; play counts start without retroactive data. Never import `01_schema.sql` over an existing database.
 
