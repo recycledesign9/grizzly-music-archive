@@ -62,6 +62,9 @@ class GenreNormalizer
         'avantgarde'           => 'Avant-Garde',
         'rocknroll'            => 'Rock & Roll',
         'rockandroll'          => 'Rock & Roll',
+        // Accorpamenti del 13/12/2026
+        'psychedelic'          => 'Psychedelic Rock',
+        'altpop'               => 'Alternative Pop',
     ];
 
     /** Chiavi che non indicano un genere */
