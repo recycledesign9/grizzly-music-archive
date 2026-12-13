@@ -2267,16 +2267,18 @@ class MediaImportService
             return $this->genreCache[$key];
         }
 
-        // Il nome del tag passa dal normalizzatore condiviso con il form:
-        // varianti di grafia, nomi localizzati e generi multipli finiscono
-        // sul genere già esistente; si crea un genere solo se niente
-        // corrisponde, e un tag di solo rumore (dominio, "Unknown") non
-        // assegna alcun genere. Istanza nuova a ogni nome non ancora in
-        // cache, così vede anche i generi creati nel frattempo dal form.
-        require_once __DIR__ . '/GenreNormalizer.php';
-        $normalizer = new GenreNormalizer($this->db);
-        $val = $normalizer->resolveId($raw, true);
+        $stmt = $this->db->prepare("SELECT id FROM genres WHERE LOWER(name) = LOWER(:n) LIMIT 1");
+        $stmt->execute([':n' => $raw]);
+        $id = $stmt->fetchColumn();
 
+        if ($id === false) {
+            $ins = $this->db->prepare("INSERT IGNORE INTO genres (name) VALUES (:n)");
+            $ins->execute([':n' => $raw]);
+            $stmt->execute([':n' => $raw]);
+            $id = $stmt->fetchColumn();
+        }
+
+        $val = ($id !== false) ? (int)$id : null;
         $this->genreCache[$key] = $val;
         return $val;
     }

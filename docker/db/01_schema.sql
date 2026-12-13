@@ -18,7 +18,6 @@ SET time_zone = "+00:00";
 SET FOREIGN_KEY_CHECKS = 0;
 
 -- Drop children first, then parent tables
-DROP TABLE IF EXISTS `instant_mix_tracks`;
 DROP TABLE IF EXISTS `track_plays`;
 DROP TABLE IF EXISTS `listening_history`;
 DROP TABLE IF EXISTS `playlist_tracks`;
@@ -310,22 +309,6 @@ CREATE TABLE `track_plays` (
   KEY `idx_plays_track_played` (`track_id`, `played_at`),
   KEY `idx_plays_played_at` (`played_at`),
   CONSTRAINT `fk_plays_track`
-    FOREIGN KEY (`track_id`) REFERENCES `tracks` (`id`)
-    ON DELETE CASCADE ON UPDATE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- ─────────────────────────────────────────────────────────────────────────────
--- Table: instant_mix_tracks
--- Tracks proposed by recent Instant Mixes; used to reduce repeated suggestions.
--- ─────────────────────────────────────────────────────────────────────────────
-CREATE TABLE `instant_mix_tracks` (
-  `id`        INT(10) UNSIGNED NOT NULL AUTO_INCREMENT,
-  `track_id`  INT(10) UNSIGNED NOT NULL,
-  `mixed_at`  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  KEY `idx_mix_track_mixed` (`track_id`, `mixed_at`),
-  KEY `idx_mix_mixed_at` (`mixed_at`),
-  CONSTRAINT `fk_mix_track`
     FOREIGN KEY (`track_id`) REFERENCES `tracks` (`id`)
     ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

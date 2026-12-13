@@ -3,8 +3,7 @@
  * Instant Mix: criteri a sinistra (o in alto su mobile), risultato sotto.
  *
  * Variabili dal controller:
- *   $criteria  criteri normalizzati dall'URL (senza seed), compresa la
- *              priorità p (balanced | discover)
+ *   $criteria  criteri normalizzati dall'URL (senza seed)
  *   $hasSeed   true se l'URL contiene un seed: il JS rigenera quel mix
  *   $genres    [id, name, tracks] generi con tracce ascoltabili
  *   $decades   [decade, label, tracks]
@@ -142,23 +141,6 @@ require BASE_PATH . '/views/layout/header.php';
             <span><i class="bi bi-sort-numeric-down" aria-hidden="true"></i> Cronologico</span>
           </label>
         </div>
-      </div>
-    </div>
-
-    <div class="grz-mix-field grz-mix-field--inline">
-      <div class="grz-mix-field__label"><span>Priorità</span></div>
-      <div class="grz-mix-field__body">
-        <div class="grz-mix-seg" role="radiogroup" aria-label="Priorità dei brani">
-          <label class="grz-mix-seg__opt">
-            <input type="radio" name="p" value="balanced" <?= $criteria['p'] !== 'discover' ? 'checked' : '' ?>>
-            <span><i class="bi bi-sliders" aria-hidden="true"></i> Equilibrato</span>
-          </label>
-          <label class="grz-mix-seg__opt">
-            <input type="radio" name="p" value="discover" <?= $criteria['p'] === 'discover' ? 'checked' : '' ?>>
-            <span><i class="bi bi-stars" aria-hidden="true"></i> Da scoprire</span>
-          </label>
-        </div>
-        <p class="grz-mix-hint">Equilibrato evita i brani dei mix recenti e quelli ascoltati da poco. Da scoprire mette prima i brani che non hai mai ascoltato.</p>
       </div>
     </div>
 
