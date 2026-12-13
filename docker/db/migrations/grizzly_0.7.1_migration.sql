@@ -1,8 +1,8 @@
--- Grizzly Music Archive 0.6.5
+-- Grizzly Music Archive 0.7.1
 -- Cumulative upgrade migration
 --
--- Brings an existing Grizzly database to the 0.6.5 schema in a single run.
--- Supported starting versions: 0.4.0, 0.4.1, 0.5.0, 0.6.0, 0.6.1, 0.6.2, 0.6.3, 0.6.4 and 0.6.5 itself.
+-- Brings an existing Grizzly database to the 0.7.1 schema in a single run.
+-- Supported starting versions: 0.4.0, 0.4.1, 0.5.0, 0.6.0, 0.6.1, 0.6.2, 0.6.3, 0.6.4, 0.6.5, 0.7.0 and 0.7.1 itself.
 -- Older databases are not covered by this file without specific verification.
 -- Compatible with MySQL 5.7+, MySQL 8.0+ and MariaDB 10.6+.
 --
@@ -11,7 +11,7 @@
 --   immediately, so an interrupted run cannot be rolled back automatically.
 --   The file can simply be run again: each step checks the current state first.
 -- - New installations do not need this file: docker/db/01_schema.sql already
---   contains the 0.6.5 schema.
+--   contains the 0.7.1 schema.
 -- - Historical migrations remain available in earlier Git release tags.
 --   No earlier migration files need to be executed separately.
 --
@@ -450,7 +450,25 @@ CREATE TABLE IF NOT EXISTS `track_plays` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------------------------------------------------------------------------
--- 14. Verification
+-- 14. Instant Mix memory (0.7.1)
+--    Tracks proposed by recent mixes; starts empty on upgrade.
+--    Existing mix history is preserved on subsequent runs.
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS `instant_mix_tracks` (
+  `id`        INT(10) UNSIGNED NOT NULL AUTO_INCREMENT,
+  `track_id`  INT(10) UNSIGNED NOT NULL,
+  `mixed_at`  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_mix_track_mixed` (`track_id`, `mixed_at`),
+  KEY `idx_mix_mixed_at` (`mixed_at`),
+  CONSTRAINT `fk_mix_track`
+    FOREIGN KEY (`track_id`) REFERENCES `tracks` (`id`)
+    ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------------
+-- 15. Verification
 -- ---------------------------------------------------------------------------
 
 SELECT
@@ -470,6 +488,9 @@ SELECT
     (SELECT COUNT(*) FROM information_schema.TABLES
       WHERE TABLE_SCHEMA = @grizzly_schema
         AND TABLE_NAME = 'track_plays') AS track_plays_table_of_1,
+    (SELECT COUNT(*) FROM information_schema.TABLES
+      WHERE TABLE_SCHEMA = @grizzly_schema
+        AND TABLE_NAME = 'instant_mix_tracks') AS instant_mix_tracks_table_of_1,
     (SELECT COUNT(*) FROM `settings`
       WHERE `key` IN ('audio_path', 'media_scan_enabled', 'media_scan_path', 'media_scan_bound_root',
                       'media_scan_interval', 'media_scan_stable_seconds')) AS settings_present_of_6,
@@ -497,4 +518,4 @@ SELECT
         HAVING COUNT(*) > 1
     ) AS duplicate_external_paths) AS duplicate_external_source_paths_should_be_0;
 
-SELECT 'Grizzly Music Archive 0.6.5 migration completed.' AS result;
+SELECT 'Grizzly Music Archive 0.7.1 migration completed.' AS result;
