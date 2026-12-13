@@ -63,7 +63,8 @@ var InstantMix = (function () {
     return (a.g || []).join(',') === (b.g || []).join(',') &&
       (a.from || null) === (b.from || null) &&
       (a.to || null) === (b.to || null) &&
-      a.n === b.n && a.order === b.order;
+      a.n === b.n && a.order === b.order &&
+      (a.p || 'balanced') === (b.p || 'balanced');
   }
 
   function whenLabel(ts) {
@@ -128,12 +129,14 @@ var InstantMix = (function () {
     var to = q('input[name="to"]').value.trim();
     var nEl = q('input[name="n"]:checked');
     var oEl = q('input[name="order"]:checked');
+    var pEl = q('input[name="p"]:checked');
     return {
       g: g,
       from: from === '' ? null : parseInt(from, 10),
       to: to === '' ? null : parseInt(to, 10),
       n: nEl ? parseInt(nEl.value, 10) : 20,
-      order: oEl ? oEl.value : 'random'
+      order: oEl ? oEl.value : 'random',
+      p: pEl && pEl.value === 'discover' ? 'discover' : 'balanced'
     };
   }
 
@@ -144,6 +147,8 @@ var InstantMix = (function () {
     if (c.to !== null && !isNaN(c.to)) p.set('to', String(c.to));
     p.set('n', String(c.n));
     p.set('order', c.order);
+    // Priorità predefinita fuori dall'URL: i link salvati prima restano validi
+    if (c.p === 'discover') p.set('p', 'discover');
     if (seed) p.set('seed', seed);
     return p.toString();
   }
@@ -176,6 +181,8 @@ var InstantMix = (function () {
       var oInput = q('input[name="order"][value="' + (c.order === 'chrono' ? 'chrono' : 'random') + '"]');
       if (oInput) oInput.checked = true;
     }
+    var pInput = q('input[name="p"][value="' + (c.p === 'discover' ? 'discover' : 'balanced') + '"]');
+    if (pInput) pInput.checked = true;
     syncControls();
   }
 
@@ -239,6 +246,16 @@ var InstantMix = (function () {
         box.appendChild(document.createTextNode(
           data.playable === 1 ? ' traccia ascoltabile corrisponde' : ' tracce ascoltabili corrispondono'
         ));
+
+        // Brani mai ascoltati: assente se track_plays non esiste ancora
+        if (typeof data.unplayed === 'number' && data.playable > 0) {
+          var u = data.unplayed;
+          var unplayedText;
+          if (u === data.playable) unplayedText = data.playable === 1 ? ', mai ascoltata' : ', nessuna ancora ascoltata';
+          else if (u === 0) unplayedText = data.playable === 1 ? ', già ascoltata' : ', tutte già ascoltate';
+          else unplayedText = ', ' + (u === 1 ? 'una mai ascoltata' : u + ' mai ascoltate');
+          box.appendChild(document.createTextNode(unplayedText));
+        }
 
         var noAudio = data.catalog - data.playable;
         if (noAudio > 0) {
@@ -358,6 +375,12 @@ var InstantMix = (function () {
       notices.appendChild(notice('bi-info-circle',
         'Trovate ' + plural(s.selected, 'traccia ascoltabile', 'tracce ascoltabili') +
         ' su ' + s.requested + ' richieste.', mix.alternatives));
+    }
+    if (mix.criteria.p === 'discover' && s.discover_fallback > 0) {
+      notices.appendChild(notice('bi-stars',
+        'I brani mai ascoltati non bastavano: ' +
+        plural(s.discover_fallback, 'brano già ascoltato è stato scelto', 'brani già ascoltati sono stati scelti') +
+        ' tra i meno ascoltati.'));
     }
     if (s.relaxed > 0) {
       notices.appendChild(notice('bi-shuffle',
@@ -775,7 +798,7 @@ var InstantMix = (function () {
     }
 
     root.addEventListener('change', function (e) {
-      if (!e.target.matches('input[name="g"], input[name="n"], input[name="order"], input[name="from"], input[name="to"]')) return;
+      if (!e.target.matches('input[name="g"], input[name="n"], input[name="order"], input[name="p"], input[name="from"], input[name="to"]')) return;
       syncControls();
       updateUrl(null, false);
       scheduleCount();

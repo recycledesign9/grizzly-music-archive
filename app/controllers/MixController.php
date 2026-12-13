@@ -13,7 +13,7 @@
  *   GET ?route=mix/count        → JSON: tracce che corrispondono ai criteri
  *
  * Parametri dei criteri: g (id generi separati da virgola), from, to,
- * n, order (random|chrono), seed.
+ * n, order (random|chrono), p (balanced|discover), seed.
  *
  * Posizionare in: app/controllers/MixController.php
  */
@@ -100,6 +100,7 @@ class MixController
                 'ok'       => true,
                 'playable' => $counts['playable'],
                 'catalog'  => $counts['catalog'],
+                'unplayed' => $counts['unplayed'],
                 'label'    => $this->mix->label($criteria),
             ]);
         } catch (Throwable $e) {
