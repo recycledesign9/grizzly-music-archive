@@ -966,17 +966,12 @@ class AlbumController
   {
     if (!empty($post['genre_id'])) return (int)$post['genre_id'];
     if (!empty(trim($post['genre_new'] ?? ''))) {
-      $name = trim($post['genre_new']);
-      $db   = Database::getInstance();
-      $stmt = $db->prepare("INSERT IGNORE INTO genres (name) VALUES (:name)");
-      $stmt->execute([':name' => $name]);
-      $id   = $db->lastInsertId();
-      if (!$id) {
-        $s = $db->prepare("SELECT id FROM genres WHERE name = :name");
-        $s->execute([':name' => $name]);
-        $id = $s->fetchColumn();
-      }
-      return (int)$id ?: null;
+      // Stesso normalizzatore dello scanner: un nome scritto a mano o
+      // proposto dalle fonti finisce sul genere esistente equivalente
+      // ("post rock" -> Post-Rock, "Alternativa e indie" -> Alternative
+      // Rock); un genere nuovo si crea solo se niente corrisponde.
+      require_once BASE_PATH . '/app/services/GenreNormalizer.php';
+      return (new GenreNormalizer())->resolveId(trim($post['genre_new']), true);
     }
     return null;
   }
@@ -1082,6 +1077,14 @@ class AlbumController
         $data['cover_preview'] = BASE_URL . '/public/uploads/' . $data['cover_local'];
       } else {
         $data['cover_preview'] = $data['cover'] ?? '';
+      }
+
+      // Genere proposto dalle fonti: nel form compare già il nome del
+      // genere equivalente in archivio, così il campo lo riconosce e lo
+      // seleziona invece di proporlo come nuovo. Nessuna scrittura qui.
+      if (!empty($data['genre'])) {
+        require_once BASE_PATH . '/app/services/GenreNormalizer.php';
+        $data['genre'] = (new GenreNormalizer())->canonicalName((string)$data['genre']);
       }
 
       echo json_encode($data);
