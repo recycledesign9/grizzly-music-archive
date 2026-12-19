@@ -4992,7 +4992,20 @@ html[data-bs-theme="dark"] .qp-tab[aria-selected="true"] {
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--qp-muted);
+  color: var(--grz-accent, #f5b400);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.qp-day-label::after {
+  content: "";
+  flex: 1 1 0;
+  min-width: 0;
+  height: 1px;
+  background: var(--qp-line);
+}
+.qp-scroll--history .qp-day + .qp-day {
+  margin-top: 8px;
 }
 .qp-list--log .qp-item {
   gap: 10px;
@@ -10837,6 +10850,110 @@ html[data-bs-theme="light"] .grz-cover__empty .grz-vinyl {
   color: var(--bs-secondary-color);
 }
 
+/* ── Ricerche recenti (search-suggest.js) ──
+   Pagina Cerca vuota: termini come pillole sotto il campo, al posto
+   della riga dei conteggi. Nel pannello dei suggerimenti: voci con
+   l'icona dell'orologio, più basse delle voci con cover. */
+.grz-recent {
+  margin: 0 0 1.25rem;
+}
+.grz-recent[hidden] {
+  display: none;
+}
+.grz-recent__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 0.6rem;
+}
+.grz-recent__label {
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--bs-secondary-color);
+}
+.grz-recent__clear {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--bs-secondary-color);
+  font-size: 0.78rem;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.grz-recent__clear:hover {
+  color: var(--bs-body-color);
+}
+.grz-recent__list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.grz-recent__chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 999px;
+  background: var(--bs-body-bg);
+  transition: border-color 0.15s ease;
+}
+.grz-recent__chip:hover {
+  border-color: var(--grz-field-border, var(--bs-border-color));
+}
+.grz-recent__link {
+  max-width: 16rem;
+  overflow: hidden;
+  padding: 6px 4px 6px 14px;
+  color: var(--bs-body-color);
+  font-size: 0.875rem;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.grz-recent__link:hover {
+  color: var(--grz-accent-ink, var(--bs-warning));
+}
+.grz-recent__remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  margin-right: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--bs-secondary-color);
+  font-size: 1rem;
+}
+.grz-recent__remove:hover {
+  background: var(--bs-secondary-bg);
+  color: var(--bs-body-color);
+}
+.grz-suggest__item--recent {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.grz-suggest__thumb--recent {
+  width: 28px;
+  height: 28px;
+  background: transparent;
+}
+@media (prefers-reduced-motion: reduce) {
+  .grz-recent__chip {
+    transition: none;
+  }
+}
+
 /* ── Pagina Cerca: nota e stati vuoti ── */
 .grz-search-note {
   display: flex;
@@ -11475,5 +11592,46 @@ html[data-bs-theme="dark"] .grz-queue-placement.is-queue {
   }
   #tracklistPlayer .track-menu-list .dropdown-item[data-queue-placement] i {
     flex: 0 0 16px;
+  }
+}
+
+/* ============================================================
+   SCHEDA DISCO — sfondo a tempo di musica (hero-visualizer.js)
+   Canvas dietro il blocco informazioni. L'impaginazione della
+   testata non cambia: il modulo allunga il canvas fino ai bordi
+   superiore e inferiore della testata, così la base coincide con
+   il fondo della copertina. Il z-index negativo lo tiene nel
+   contesto di .album-hero-inner, dietro testi, pulsanti e menu.
+   Visibile solo durante l'ascolto (.is-on).
+   ============================================================ */
+
+.album-hero-body {
+  position: relative;
+}
+
+.grz-hero-ruler {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.9s ease;
+  /* Tenue sotto fatti e pillole, pieno a destra sotto il pulsante */
+  -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.5) 35%, #000 65%);
+  mask-image: linear-gradient(90deg, rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.5) 35%, #000 65%);
+}
+
+.grz-hero-ruler.is-on {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .grz-hero-ruler {
+    transition: none;
   }
 }

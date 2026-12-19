@@ -11,6 +11,21 @@
    Di base i suggerimenti sono artisti e album. Le tracce compaiono
    solo se il contenitore lo chiede con data-suggest-tracks (pagina
    Cerca): il campo dell'Archivio filtra dischi, quindi non le mostra.
+   Il parametro viene inviato in entrambi i casi (tracks=1 / tracks=0),
+   così il risultato non dipende dal default del server.
+
+   Ricerche recenti (solo dove il contenitore ha data-suggest-history,
+   cioè la pagina Cerca): gli ultimi termini cercati restano nel
+   browser (localStorage, chiave HISTORY_KEY), quindi ogni dispositivo
+   ha la sua cronologia e il database non è coinvolto.
+   - Si salva il termine di una ricerca con risultati: la pagina dei
+     risultati contiene <span data-search-record="termine">.
+   - Pagina Cerca vuota: il contenitore [data-search-recent] mostra i
+     termini come pillole; [data-search-counts] (riga dei conteggi)
+     resta nascosto finché c'è almeno un termine.
+   - Campo vuoto: un clic nel campo o la freccia giù aprono il pannello
+     con gli stessi termini. Il pannello non si apre al solo focus,
+     perché il campo ha autofocus e coprirebbe la pagina all'apertura.
 
    Tutti i listener sono delegati sul documento: la navigazione SPA
    di app.js sostituisce il contenuto di <main>, quindi non c'è nulla
@@ -44,6 +59,9 @@
 
   var panelCounter = 0;
   var layoutFrame = null;
+
+  var HISTORY_KEY = 'grz.searchHistory';
+  var HISTORY_MAX = 8;
 
   function hostOf(input) {
     return input.closest('[data-suggest]');
@@ -333,7 +351,7 @@
       var host = hostOf(input);
       var withTracks = !!(host && host.hasAttribute('data-suggest-tracks'));
       var url = BASE + '/index.php?route=search/suggest&q=' + encodeURIComponent(term)
-        + (withTracks ? '&tracks=1' : '');
+        + (withTracks ? '&tracks=1' : '&tracks=0');
 
       fetch(url, {
         headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
@@ -366,6 +384,171 @@
     return !!(state.panel && !state.panel.hidden && state.panel.isConnected);
   }
 
+  // ---- Ricerche recenti ----
+
+  // Chiave di confronto: maiuscole e spazi non creano doppioni.
+  function historyKey(term) {
+    return String(term).replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+
+  // Lettura tollerante: storage disattivato, pieno o con dati non
+  // validi equivale a una cronologia vuota.
+  function readHistory() {
+    try {
+      var raw = window.localStorage.getItem(HISTORY_KEY);
+      var list = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(list)) return [];
+      return list.filter(function (t) {
+        return typeof t === 'string' && t.trim().length >= MIN_CHARS;
+      }).slice(0, HISTORY_MAX);
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function writeHistory(list) {
+    try {
+      window.localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, HISTORY_MAX)));
+    } catch (e) {
+      // Storage non disponibile: la cronologia semplicemente non resta.
+    }
+  }
+
+  // Un termine già presente torna in cima invece di comparire due volte.
+  function addHistory(term) {
+    term = String(term).replace(/\s+/g, ' ').trim();
+    if (term.length < MIN_CHARS) return;
+    var key = historyKey(term);
+    var list = readHistory().filter(function (t) { return historyKey(t) !== key; });
+    list.unshift(term);
+    writeHistory(list);
+  }
+
+  function removeHistory(term) {
+    var key = historyKey(term);
+    writeHistory(readHistory().filter(function (t) { return historyKey(t) !== key; }));
+  }
+
+  function clearHistory() {
+    try {
+      window.localStorage.removeItem(HISTORY_KEY);
+    } catch (e) {}
+  }
+
+  function searchUrl(term) {
+    return BASE + '/index.php?route=search/index&q=' + encodeURIComponent(term);
+  }
+
+  function hasHistory(input) {
+    var host = hostOf(input);
+    return !!(host && host.hasAttribute('data-suggest-history'));
+  }
+
+  // Pannello con le ricerche recenti, per il campo vuoto.
+  function renderHistory(input) {
+    var list = readHistory();
+    if (!list.length) {
+      close();
+      return;
+    }
+
+    cancelPending();
+    attach(input);
+
+    var panel = state.panel;
+    panel.innerHTML = '';
+    state.options = [];
+    state.active = -1;
+
+    panel.appendChild(groupLabel('Ricerche recenti'));
+    list.forEach(function (term) {
+      var icon = el('span', 'grz-suggest__thumb grz-suggest__thumb--empty grz-suggest__thumb--recent');
+      var i = el('i', 'bi bi-clock-history');
+      i.setAttribute('aria-hidden', 'true');
+      icon.appendChild(i);
+      var node = option(searchUrl(term), icon, term, '', '');
+      node.classList.add('grz-suggest__item--recent');
+      panel.appendChild(node);
+    });
+
+    state.options = Array.prototype.slice.call(panel.querySelectorAll('.grz-suggest__item'));
+    state.options.forEach(function (node, i) {
+      node.id = panel.id + '-opt-' + i;
+    });
+
+    panel.hidden = false;
+    panel.scrollTop = 0;
+    fitPanel();
+    input.setAttribute('aria-expanded', 'true');
+  }
+
+  // Pillole della pagina Cerca vuota. Ricostruite a ogni modifica della
+  // cronologia; senza termini il blocco resta nascosto e torna visibile
+  // la riga dei conteggi.
+  function renderRecentBlock(box) {
+    var list = readHistory();
+    var counts = document.querySelector('[data-search-counts]');
+
+    box.innerHTML = '';
+    box.hidden = list.length === 0;
+    if (counts) counts.hidden = list.length > 0;
+    if (!list.length) return;
+
+    var head = el('div', 'grz-recent__head');
+    head.appendChild(el('span', 'grz-recent__label', 'Ricerche recenti'));
+    var clear = el('button', 'grz-recent__clear', 'Cancella');
+    clear.type = 'button';
+    clear.setAttribute('data-recent-clear', '');
+    head.appendChild(clear);
+    box.appendChild(head);
+
+    var ul = el('ul', 'grz-recent__list');
+    list.forEach(function (term) {
+      var li = el('li', 'grz-recent__chip');
+      var a = el('a', 'grz-recent__link', term);
+      a.href = searchUrl(term);
+      a.title = 'Cerca “' + term + '”';
+      li.appendChild(a);
+
+      var rm = el('button', 'grz-recent__remove');
+      rm.type = 'button';
+      rm.setAttribute('data-recent-remove', term);
+      rm.setAttribute('aria-label', 'Togli “' + term + '” dalle ricerche recenti');
+      rm.title = 'Togli dalle ricerche recenti';
+      var x = el('i', 'bi bi-x');
+      x.setAttribute('aria-hidden', 'true');
+      rm.appendChild(x);
+      li.appendChild(rm);
+
+      ul.appendChild(li);
+    });
+    box.appendChild(ul);
+  }
+
+  // Applica alla pagina corrente: salva il termine della ricerca appena
+  // mostrata e disegna le pillole. Ogni marcatore viene letto una sola
+  // volta, così la stessa pagina non viene registrata due volte.
+  function syncHistoryPage() {
+    var records = document.querySelectorAll('[data-search-record]');
+    for (var r = 0; r < records.length; r++) {
+      if (records[r].getAttribute('data-recorded') === '1') continue;
+      records[r].setAttribute('data-recorded', '1');
+      addHistory(records[r].getAttribute('data-search-record') || '');
+    }
+
+    var boxes = document.querySelectorAll('[data-search-recent]');
+    for (var b = 0; b < boxes.length; b++) {
+      if (boxes[b].getAttribute('data-rendered') === '1') continue;
+      boxes[b].setAttribute('data-rendered', '1');
+      renderRecentBlock(boxes[b]);
+    }
+  }
+
+  function refreshRecentBlocks() {
+    var boxes = document.querySelectorAll('[data-search-recent]');
+    for (var b = 0; b < boxes.length; b++) renderRecentBlock(boxes[b]);
+  }
+
   // Listener unici, come quelli delegati gia' presenti: nessun bind
   // aggiuntivo alla riapertura del pannello o alla navigazione SPA.
   window.addEventListener('resize', scheduleFit);
@@ -390,8 +573,42 @@
   // ---- Digitazione ----
   document.addEventListener('input', function (e) {
     if (!isSuggestInput(e.target)) return;
+    // Campo svuotato: al posto dei suggerimenti, le ricerche recenti.
+    if (e.target.value.trim() === '' && hasHistory(e.target)) {
+      renderHistory(e.target);
+      return;
+    }
     attach(e.target);
     request(e.target);
+  });
+
+  // Clic nel campo vuoto: ricerche recenti (non al solo focus).
+  document.addEventListener('click', function (e) {
+    var input = e.target;
+    if (!isSuggestInput(input) || !hasHistory(input)) return;
+    if (input.value.trim() !== '') return;
+    if (isOpen() && state.input === input) return;
+    renderHistory(input);
+  });
+
+  // Pillole: togli un termine o svuota la cronologia.
+  document.addEventListener('click', function (e) {
+    var target = e.target && e.target.closest ? e.target : null;
+    if (!target) return;
+
+    var rm = target.closest('[data-recent-remove]');
+    if (rm) {
+      e.preventDefault();
+      removeHistory(rm.getAttribute('data-recent-remove') || '');
+      refreshRecentBlocks();
+      return;
+    }
+
+    if (target.closest('[data-recent-clear]')) {
+      e.preventDefault();
+      clearHistory();
+      refreshRecentBlocks();
+    }
   });
 
   // ---- Tastiera: frecce, Invio, Esc ----
@@ -406,6 +623,9 @@
           e.preventDefault();
           attach(e.target);
           request(e.target);
+        } else if (e.key === 'ArrowDown' && e.target.value.trim() === '' && hasHistory(e.target)) {
+          e.preventDefault();
+          renderHistory(e.target);
         }
         return;
       }
@@ -469,4 +689,28 @@
   document.addEventListener('submit', function () {
     if (state.input) close();
   }, true);
+
+  // ---- Ricerche recenti: pagina caricata o sostituita dalla SPA ----
+  // La navigazione di app.js sostituisce il contenuto di <main> senza
+  // ricaricare questo script: un MutationObserver rilegge i marcatori
+  // della nuova pagina. Il lavoro è raggruppato in un solo frame.
+  var historyFrame = null;
+  function scheduleHistorySync() {
+    if (historyFrame !== null) return;
+    historyFrame = window.requestAnimationFrame(function () {
+      historyFrame = null;
+      syncHistoryPage();
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', syncHistoryPage);
+  } else {
+    syncHistoryPage();
+  }
+
+  var pageRoot = document.getElementById('page-content');
+  if (pageRoot && 'MutationObserver' in window) {
+    new MutationObserver(scheduleHistorySync).observe(pageRoot, { childList: true, subtree: true });
+  }
 })();

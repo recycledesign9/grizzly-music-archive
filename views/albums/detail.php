@@ -257,6 +257,12 @@ if ($audioFmtLabel !== '') {
             onerror="this.onerror=null;this.src='<?= BASE_URL ?>/public/img/placeholder.png'">
         </div>
         <div class="album-hero-body">
+          <?php if (!empty($playerTracks)): ?>
+            <!-- Righello a tempo di musica (public/js/hero-visualizer.js):
+                 tacche sottili dietro il blocco informazioni, visibili solo
+                 mentre suona una traccia di questo disco. Decorativo. -->
+            <canvas class="grz-hero-ruler" data-album-id="<?= (int)$album['id'] ?>" aria-hidden="true"></canvas>
+          <?php endif; ?>
 
           <div class="album-hero-titlecol">
             <h1 class="album-hero-title"><?= htmlspecialchars($album['title']) ?></h1>
@@ -277,6 +283,23 @@ if ($audioFmtLabel !== '') {
                 <i class="bi bi-three-dots-vertical"></i>
               </button>
               <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="albumHeroMenu">
+                <?php if (!empty($playerTracks)): ?>
+                  <!-- Equalizzatore di sfondo: Spento (default), Barre o Righello.
+                       La scelta resta salvata nel browser. Voci e divisore sono
+                       nascosti finché public/js/hero-visualizer.js non li mostra,
+                       cioè solo dove l'equalizzatore può funzionare (desktop). -->
+                  <li class="grz-eq-menu-item d-none"><h6 class="dropdown-header">Equalizzatore</h6></li>
+                  <?php foreach (['off' => 'Spento', 'bars' => 'Barre', 'ruler' => 'Righello'] as $eqMode => $eqLabel): ?>
+                    <li class="grz-eq-menu-item d-none">
+                      <button class="dropdown-item grz-col-opt" type="button"
+                        data-hero-eq="<?= $eqMode ?>" aria-pressed="<?= $eqMode === 'off' ? 'true' : 'false' ?>">
+                        <i class="bi bi-check2 me-2 grz-col-check" aria-hidden="true"></i>
+                        <?= $eqLabel ?>
+                      </button>
+                    </li>
+                  <?php endforeach; ?>
+                  <li class="grz-eq-menu-item d-none"><hr class="dropdown-divider"></li>
+                <?php endif; ?>
                 <li>
                   <a class="dropdown-item" href="<?= BASE_URL ?>/index.php?route=albums/edit/<?= $album['id'] ?>">
                     <i class="bi bi-pencil me-2"></i>Modifica disco

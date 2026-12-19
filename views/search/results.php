@@ -44,6 +44,11 @@ $tracksTotal = $tracksTotal ?? count($tracks);
 // Prima di una ricerca la pagina è vuota: il campo sta al centro ed è
 // l'elemento principale. Con dei risultati torna in alto, sopra l'elenco.
 $isHero = empty($didSearch);
+
+// Ricerca con risultati: il termine entra nelle ricerche recenti
+// (search-suggest.js, salvate nel browser). Senza risultati no, così
+// i refusi non restano in elenco.
+$recordSearch = !$isHero && (!empty($albums) || !empty($artists) || !empty($tracks));
 ?>
 
 <!-- Header: con una ricerca in corso mostra il termine cercato e il
@@ -84,12 +89,13 @@ $isHero = empty($didSearch);
      artisti, album e tracce (suggerimenti di search-suggest.js; le
      tracce nei suggerimenti solo qui, con data-suggest-tracks). I
      filtri per formato, genere, etichetta e anno stanno nell'Archivio.
-     Submit GET classico, quindi compatibile con la navigazione SPA. -->
+     data-suggest-history: a campo vuoto il pannello mostra le ricerche
+     recenti. Submit GET classico, quindi compatibile con la navigazione SPA. -->
 <form method="get" action="<?= BASE_URL ?>/index.php" role="search"
   class="grz-filterbar grz-filterbar--solo<?= $isHero ? ' grz-filterbar--hero' : '' ?>">
   <input type="hidden" name="route" value="search/index">
 
-  <div class="grz-filterbar__search" data-suggest data-suggest-tracks>
+  <div class="grz-filterbar__search" data-suggest data-suggest-tracks data-suggest-history>
     <i class="bi bi-search grz-filterbar__icon" aria-hidden="true"></i>
     <!-- Niente minlength: la validazione nativa del browser
          bloccherebbe il submit con il suo tooltip, impedendo al
@@ -104,6 +110,10 @@ $isHero = empty($didSearch);
     </button>
   </div>
 </form>
+
+<?php if ($recordSearch): ?>
+  <span data-search-record="<?= htmlspecialchars($q, ENT_QUOTES) ?>" hidden></span>
+<?php endif; ?>
 
 <?php if (!empty($textQueryTooShort)): ?>
   <div class="alert alert-warning">
@@ -122,8 +132,13 @@ $isHero = empty($didSearch);
 
 <?php if ($isHero): ?>
 
+  <!-- Ricerche recenti: riempito da search-suggest.js con i termini
+       salvati nel browser. Vuoto e nascosto se non ce ne sono; quando
+       compare, la riga dei conteggi si nasconde. -->
+  <div class="grz-recent" data-search-recent hidden></div>
+
   <?php if (!empty($archiveCounts)): ?>
-    <p class="grz-search-hero__counts">
+    <p class="grz-search-hero__counts" data-search-counts>
       <?= number_format((int)$archiveCounts['artists'], 0, ',', '.') ?> artisti ·
       <?= number_format((int)$archiveCounts['albums'], 0, ',', '.') ?> album ·
       <?= number_format((int)$archiveCounts['tracks'], 0, ',', '.') ?> tracce

@@ -86,6 +86,7 @@ if (!function_exists('asset_v')) {
 <script src="<?= asset_v('/public/js/playlist-player.js') ?>"></script>
 <script src="<?= asset_v('/public/js/queue-panel.js') ?>"></script>
 <script src="<?= asset_v('/public/js/instant-mix.js') ?>"></script>
+<script src="<?= asset_v('/public/js/hero-visualizer.js') ?>"></script>
 </body>
 
 </html>
