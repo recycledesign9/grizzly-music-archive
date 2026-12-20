@@ -284,11 +284,11 @@ if ($audioFmtLabel !== '') {
               </button>
               <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="albumHeroMenu">
                 <?php if (!empty($playerTracks)): ?>
-                  <!-- Equalizzatore di sfondo: Spento (default), Barre o Righello.
+                  <!-- Visualizzatore di sfondo: Spento (default), Barre o Righello.
                        La scelta resta salvata nel browser. Voci e divisore sono
                        nascosti finché public/js/hero-visualizer.js non li mostra,
-                       cioè solo dove l'equalizzatore può funzionare (desktop). -->
-                  <li class="grz-eq-menu-item d-none"><h6 class="dropdown-header">Equalizzatore</h6></li>
+                       cioè solo dove il visualizzatore può funzionare (desktop). -->
+                  <li class="grz-eq-menu-item d-none"><h6 class="dropdown-header">Visualizzatore</h6></li>
                   <?php foreach (['off' => 'Spento', 'bars' => 'Barre', 'ruler' => 'Righello'] as $eqMode => $eqLabel): ?>
                     <li class="grz-eq-menu-item d-none">
                       <button class="dropdown-item grz-col-opt" type="button"

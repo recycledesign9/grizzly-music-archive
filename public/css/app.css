@@ -6649,9 +6649,9 @@ a.badge-format:hover {
 
   padding: 6px;
 
-  background: #1c1c1e;
-
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  /* Sfondo e bordo dalla regola generale .dropdown-menu, come il menu
+     della tracklist: il grigio #1c1c1e scritto qui era precedente alla
+     palette inchiostro blu. Il tema chiaro ha la sua regola più sotto. */
   border-radius: 12px;
 
   box-shadow:
