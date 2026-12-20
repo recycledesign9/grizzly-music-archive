@@ -123,10 +123,10 @@ $recordSearch = !$isHero && (!empty($albums) || !empty($artists) || !empty($trac
 
 <?php if (!empty($prefixFallback)): ?>
   <!-- Nessun nome o titolo contiene il termine come parola intera:
-       i risultati sono quelli che iniziano con il testo cercato. -->
+       tutti i risultati mostrati iniziano con il testo cercato. -->
   <p class="grz-search-note">
     <i class="bi bi-info-circle" aria-hidden="true"></i>
-    Nessun nome o titolo contiene la parola “<?= htmlspecialchars($q) ?>”: sono mostrati quelli che iniziano così.
+    Nessuna corrispondenza esatta per “<?= htmlspecialchars($q) ?>”: questi risultati iniziano con “<?= htmlspecialchars($q) ?>”.
   </p>
 <?php endif; ?>
 

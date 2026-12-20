@@ -105,32 +105,24 @@ class SearchController {
             // Ricerca di ripiego. Con la regola normale un termine di 2-3
             // caratteri vale come prefisso solo accanto a un'altra parola
             // esatta: "rad" da solo non trovava "Radiohead". Se la regola
-            // normale non trova nulla, si riprova accettando come prefisso
-            // anche i termini corti. Quando la regola normale trova
-            // qualcosa ("mac" -> Mac Miller) i risultati restano quelli,
-            // senza aggiungere "Rage Against the Machine".
-            // Artisti e album da una parte, tracce dall'altra: un brano
-            // intitolato "Rad" non deve impedire di trovare "Radiohead".
-            $this->standalonePrefixLength = self::MIN_ANCHORED_PREFIX_LENGTH;
+            // normale non trova nulla in nessun gruppo (artisti, album,
+            // tracce), si riprova accettando come prefisso anche i termini
+            // corti, per tutti e tre i gruppi.
+            // Quando la regola normale trova qualcosa in un gruppo qualsiasi
+            // ("mac" -> Mac Miller) i risultati restano quelli: niente
+            // "Machine Gun" tra le tracce. Così la nota della vista
+            // ($prefixFallback) vale sempre per tutti i risultati mostrati.
+            if (empty($albums) && empty($artists) && empty($tracks)) {
+                $this->standalonePrefixLength = self::MIN_ANCHORED_PREFIX_LENGTH;
 
-            if (empty($albums) && empty($artists)) {
                 $albums  = $this->searchAlbums($noFilters, true, $normalizedQuery, $queryTokens);
                 $artists = $this->searchArtists($normalizedQuery, $queryTokens);
+                $tracks  = $this->searchTracks($normalizedQuery, $queryTokens);
 
-                if (!empty($albums) || !empty($artists)) {
-                    $prefixFallback = true;
-                }
+                $this->standalonePrefixLength = self::MIN_STANDALONE_PREFIX_LENGTH;
+
+                $prefixFallback = !empty($albums) || !empty($artists) || !empty($tracks);
             }
-
-            if (empty($tracks)) {
-                $tracks = $this->searchTracks($normalizedQuery, $queryTokens);
-
-                if (!empty($tracks)) {
-                    $prefixFallback = true;
-                }
-            }
-
-            $this->standalonePrefixLength = self::MIN_STANDALONE_PREFIX_LENGTH;
 
             $tracksTotal = count($tracks);
             $tracks = array_slice($tracks, 0, self::MAX_TRACK_RESULTS);
@@ -452,10 +444,13 @@ class SearchController {
             $params[] = '%' . $token . '%';
         }
 
+        // JOIN (non LEFT JOIN): restano fuori gli artisti senza nessun
+        // disco in archivio, cioè record rimasti da schede corrette o
+        // accorpate. I dati non vengono toccati.
         $stmt = $this->db->prepare("
             SELECT ar.*, COUNT(a.id) AS album_count
             FROM artists ar
-            LEFT JOIN albums a ON a.artist_id = ar.id
+            JOIN albums a ON a.artist_id = ar.id
             WHERE " . implode(' AND ', $where) . "
             GROUP BY ar.id
         ");
@@ -618,8 +613,9 @@ class SearchController {
      * 1. Tutta la query nel titolo del brano: stesse regole (e stessi
      *    punteggi) del nome artista, sigle comprese.
      * 2. Query divisa: le parole presenti nel titolo del brano più le
-     *    restanti nel nome dell'artista o nel titolo dell'album. Punteggio
-     *    più basso del caso 1.
+     *    restanti nel nome dell'artista o nel titolo dell'album. Nel titolo
+     *    deve esserci almeno una parola significativa (non uno stop word).
+     *    Punteggio più basso del caso 1.
      */
     private function rankTrack(
         string $query,
@@ -634,7 +630,12 @@ class SearchController {
             return $this->match($match['score'], 'track_title', 'Titolo del brano');
         }
 
-        if (count($queryTokens) < 2) {
+        // Titolo, artista e album vengono compattati ("r e m" -> "rem"):
+        // la query va compattata allo stesso modo, altrimenti
+        // "r.e.m. drive" non troverebbe Drive come "rem drive".
+        $splitTokens = $this->tokenize($this->collapseAcronyms($query));
+
+        if (count($splitTokens) < 2) {
             return null;
         }
 
@@ -648,7 +649,7 @@ class SearchController {
         $inTitle   = [];
         $inContext = [];
 
-        foreach ($queryTokens as $token) {
+        foreach ($splitTokens as $token) {
             if ($this->analyzeTokenMatch([$token], $titleTokens) !== null) {
                 $inTitle[] = $token;
             } else {
@@ -657,6 +658,23 @@ class SearchController {
         }
 
         if (empty($inTitle) || empty($inContext)) {
+            return null;
+        }
+
+        // La parte nel titolo del brano deve contenere almeno una parola
+        // significativa: un articolo o una preposizione ("in", "the") non
+        // basta, altrimenti "the national" aggancerebbe ogni brano dei
+        // National con "The" nel titolo.
+        $hasMeaningfulTitleToken = false;
+
+        foreach ($inTitle as $token) {
+            if ($this->textLength($token) >= 2 && !$this->isStopWord($token)) {
+                $hasMeaningfulTitleToken = true;
+                break;
+            }
+        }
+
+        if (!$hasMeaningfulTitleToken) {
             return null;
         }
 
@@ -1209,6 +1227,7 @@ class SearchController {
      * Esempi:
      * - "Sonic   Youth" -> "sonic youth"
      * - "AC/DC"         -> "ac dc"
+     * - "Dell'amore"    -> "dell amore"
      * - "Beyoncé"       -> "beyonce"
      */
     private function normalizeSearchText(string $value): string {
@@ -1220,10 +1239,19 @@ class SearchController {
             $value = strtolower($value);
         }
 
+        // Apostrofi, virgolette e segni simili presenti nel testo diventano
+        // spazi PRIMA della traslitterazione, come succedeva già dopo:
+        // "Dell'amore" resta "dell amore". Così quelli che restano dopo
+        // iconv sono solo i segni che alcune librerie (libiconv di macOS)
+        // mettono al posto degli accenti, "ó" -> "'o", e si possono
+        // togliere senza spezzare la parola: "Róisín" -> "roisin" sia su
+        // MAMP sia in Docker.
+        $value = preg_replace('/[\'"`^~\x{2018}\x{2019}\x{201C}\x{201D}\x{00B4}]/u', ' ', $value) ?? $value;
+
         $transliterated = @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $value);
 
         if ($transliterated !== false) {
-            $value = $transliterated;
+            $value = str_replace(["'", '"', '`', '^', '~'], '', $transliterated);
         }
 
         $value = preg_replace('/[^a-z0-9]+/i', ' ', $value) ?? '';
