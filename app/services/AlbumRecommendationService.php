@@ -1137,6 +1137,32 @@ class AlbumRecommendationService
     }
 
     /**
+     * Rilegge le sole conferme studio già in cache, senza rete e senza
+     * accodare richieste. Stesse chiavi e verdetti di keepConfirmedStudioAlbums.
+     * I candidati ancora ignoti mantengono il comportamento preesistente.
+     */
+    public function inspectCachedStudioSuggestions(array $items): array
+    {
+        $accepted = [];
+        $pending = false;
+        foreach ($items as $item) {
+            $artist = trim((string)($item['name'] ?? ''));
+            $title = $this->normalizeStudioAlbumLookupTitle(trim((string)($item['album'] ?? '')));
+            $key = 'studio-rg:' . $this->normalizeArtistName($artist) . '|' . $this->normalizeArtistName($title);
+            $cached = $this->readCache($key);
+            if ($cached !== null && array_key_exists('studio', $cached)) {
+                if (empty($cached['studio'])) {
+                    continue;
+                }
+            } else {
+                $pending = true;
+            }
+            $accepted[] = $item;
+        }
+        return ['items' => $accepted, 'pending' => $pending];
+    }
+
+    /**
      * Accoda su file i candidati la cui natura studio/non-studio non è
      * ancora nota, così la conferma MusicBrainz può avvenire FUORI dal
      * percorso critico (non blocca il primo caricamento). Il marker è

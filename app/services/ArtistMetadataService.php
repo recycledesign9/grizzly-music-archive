@@ -1633,9 +1633,9 @@ class ArtistMetadataService
 
     /**
      * @param string[] $preferredRgIds MBID release-group delle schede
-     *        dell'artista in archivio. Usati SOLO per scegliere tra
-     *        release-group equivalenti (stessa chiave titolo+anno): non
-     *        aggiungono né tolgono album dalla discografia.
+     *        dell'artista in archivio. Usati per scegliere tra gruppi
+     *        equivalenti e per ammettere un gruppo studio ufficiale con
+     *        crediti congiunti solo se contiene un ID artista ammesso.
      */
     public function fetchDiscography(string $mbArtistId, array $preferredRgIds = []): array
     {
@@ -1672,8 +1672,9 @@ class ArtistMetadataService
         // MusicBrainz può accreditare lo STESSO artista con un credit-name
         // storico diverso (es. il primo album di Santo Niente è
         // accreditato "Umberto Palazzo e il Santo niente" ma punta allo
-        // stesso MBID). Un release-group passa se OGNI voce del suo
-        // artist-credit ha un artist.id in questo set.
+        // stesso MBID). Restano escluse le collaborazioni non possedute.
+        // Eccezione: gruppo studio ufficiale già in archivio per questo
+        // artista e con almeno un credito verificato nel set ammesso.
         $allowedIds = array_merge([$mbArtistId], array_column($bands, 'id'));
         $allowedIds = array_values(array_filter(array_unique($allowedIds)));
 
@@ -1760,19 +1761,26 @@ class ArtistMetadataService
                     continue;
                 }
 
-                // Scarta le COLLABORAZIONI: tiene il release-group solo
-                // se OGNI voce dell'artist-credit ha un artist.id
-                // ammesso (artista principale o sue band omonime).
+                // Mantiene il filtro sui crediti esterni. Per un gruppo
+                // già associato all'archivio (MBID esatto), un credito
+                // congiunto non lo rende automaticamente non-studio:
+                // almeno un ID deve appartenere all'artista ammesso.
                 if (!empty($allowedIds)) {
-                    $creditOk = true;
+                    $hasAllowedCredit = false;
+                    $hasOtherCredit = false;
                     foreach ($rg['artist-credit'] ?? [] as $ac) {
                         $acId = $ac['artist']['id'] ?? '';
-                        if ($acId !== '' && !in_array($acId, $allowedIds, true)) {
-                            $creditOk = false;
-                            break;
+                        if ($acId === '') {
+                            continue;
+                        }
+                        if (in_array($acId, $allowedIds, true)) {
+                            $hasAllowedCredit = true;
+                        } else {
+                            $hasOtherCredit = true;
                         }
                     }
-                    if (!$creditOk) {
+                    $ownedGroup = isset($preferred[$this->normalizeMusicBrainzId((string) $rgId)]);
+                    if ($hasOtherCredit && !($ownedGroup && $hasAllowedCredit)) {
                         continue;
                     }
                 }

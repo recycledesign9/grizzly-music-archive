@@ -938,6 +938,7 @@ if ($audioFmtLabel !== '') {
     var artist = block.dataset.artist || '';
     var album = block.dataset.album || '';
     var mbid = block.dataset.mbid || '';
+    var initial = <?= json_encode($albumDescriptionInitial ?? [], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
     var baseUrl = (document.querySelector('meta[name="base-url"]') || {}).content ||
       window.location.origin;
 
@@ -955,8 +956,17 @@ if ($audioFmtLabel !== '') {
       return url;
     }
 
+    function isCurrentDescription() {
+      return document.getElementById('albumDescBlock') === block;
+    }
+
     function showDescription(d, lang) {
-      fullText = (d.description || '').trim();
+      if (!isCurrentDescription()) return;
+      empty.style.display = 'none';
+      var nextText = (d.description || '').trim();
+      // Mantiene lo stato Mostra tutto se il refresh restituisce lo stesso testo.
+      var keepExpanded = expanded && nextText === fullText;
+      fullText = nextText;
       if (!fullText) {
         showEmpty(false);
         return;
@@ -967,10 +977,10 @@ if ($audioFmtLabel !== '') {
       var effLang = d.lang || lang;
 
       if (fullText.length > MAX_CHARS) {
-        textEl.textContent = fullText.substring(0, MAX_CHARS) + '…';
+        textEl.textContent = keepExpanded ? fullText : fullText.substring(0, MAX_CHARS) + '…';
         toggle.style.display = '';
-        toggle.textContent = 'Mostra tutto';
-        expanded = false;
+        toggle.textContent = keepExpanded ? 'Mostra meno' : 'Mostra tutto';
+        expanded = keepExpanded;
       } else {
         textEl.textContent = fullText;
         toggle.style.display = 'none';
@@ -997,7 +1007,11 @@ if ($audioFmtLabel !== '') {
     }
 
     function showEmpty(transient) {
+      if (!isCurrentDescription()) return;
       loading.style.display = 'none';
+      if (transient && fullText && body.style.display !== 'none') return;
+      body.style.display = 'none';
+      fullText = '';
       var msg = empty.querySelector('span');
       if (msg) {
         msg.textContent = transient ?
@@ -1007,18 +1021,16 @@ if ($audioFmtLabel !== '') {
       empty.style.display = '';
     }
 
-    function fetchDescription(lang, fallbackLang, force) {
-      // Timeout lato client: qualunque cosa accada al server, lo spinner
-      // non gira mai oltre i 15 secondi.
+    function requestDescription(lang, force) {
+      if (!force && initial[lang] && initial[lang].fresh) {
+        return Promise.resolve(initial[lang].payload);
+      }
       var controller = ('AbortController' in window) ? new AbortController() : null;
       var timer = controller ? setTimeout(function() {
         controller.abort();
       }, 15000) : null;
-
-      fetch(buildUrl(lang, force), {
-          headers: {
-            'X-Requested-With': 'XMLHttpRequest'
-          },
+      return fetch(buildUrl(lang, force), {
+          headers: { 'X-Requested-With': 'XMLHttpRequest' },
           signal: controller ? controller.signal : undefined
         })
         .then(function(r) {
@@ -1026,22 +1038,41 @@ if ($audioFmtLabel !== '') {
         })
         .then(function(d) {
           if (timer) clearTimeout(timer);
-          if (d.description) {
-            showDescription(d, lang);
-          } else if (fallbackLang) {
-            fetchDescription(fallbackLang, null, force);
-          } else {
-            showEmpty(!!d.transient);
-          }
-        })
-        .catch(function() {
+          if (!d || d.error) return { transient: true };
+          return d;
+        }, function() {
           if (timer) clearTimeout(timer);
-          if (fallbackLang) {
-            fetchDescription(fallbackLang, null, force);
-          } else {
-            showEmpty(true);
-          }
+          return { transient: true };
         });
+    }
+
+    var descriptionBusy = false;
+    function fetchDescription(force) {
+      if (descriptionBusy || !isCurrentDescription()) return;
+      descriptionBusy = true;
+      if (refreshBtn) {
+        refreshBtn.disabled = true;
+        if (force) refreshBtn.querySelector('i').classList.add('spin');
+      }
+      requestDescription('it', force).then(function(it) {
+        if (!isCurrentDescription()) return;
+        if (it.description) {
+          showDescription(it, 'it');
+          return;
+        }
+        return requestDescription('en', force).then(function(en) {
+          if (en.description) showDescription(en, 'en');
+          else showEmpty(!!it.transient || !!en.transient);
+        });
+      }).catch(function() {
+        showEmpty(true);
+      }).then(function() {
+        descriptionBusy = false;
+        if (refreshBtn) {
+          refreshBtn.disabled = false;
+          refreshBtn.querySelector('i').classList.remove('spin');
+        }
+      });
     }
 
     if (toggle) {
@@ -1059,27 +1090,31 @@ if ($audioFmtLabel !== '') {
 
     if (refreshBtn) {
       refreshBtn.addEventListener('click', function() {
-        if (refreshBtn.disabled) return;
-        refreshBtn.disabled = true;
-        refreshBtn.querySelector('i').classList.add('spin');
-
-        body.style.display = 'none';
-        empty.style.display = 'none';
-        loading.style.display = '';
-
-        fetchDescription('it', 'en', true);
-
-        setTimeout(function() {
-          refreshBtn.disabled = false;
-          refreshBtn.querySelector('i').classList.remove('spin');
-        }, 600);
+        if (descriptionBusy) return;
+        // La descrizione già visibile resta leggibile durante il refresh.
+        if (!fullText) {
+          empty.style.display = 'none';
+          loading.style.display = '';
+        }
+        fetchDescription(true);
       });
     }
 
     if (artist && album) {
-      fetchDescription('it', 'en', false);
+      // Mostra il dato locale nello stesso giro di render, anche se scaduto.
+      var itCached = initial.it && initial.it.payload;
+      var enCached = initial.en && initial.en.payload;
+      if (itCached && itCached.description) showDescription(itCached, 'it');
+      else if (enCached && enCached.description) showDescription(enCached, 'en');
+      // Con cache completa e valida non si esegue alcuna richiesta HTTP.
+      if (initial.it && initial.it.fresh && itCached.description) return;
+      if (initial.it && initial.it.fresh && initial.en && initial.en.fresh) {
+        if (!fullText) showEmpty(!!itCached.transient || !!enCached.transient);
+        return;
+      }
+      fetchDescription(false);
     } else {
-      showEmpty();
+      showEmpty(false);
     }
   })();
 </script>
@@ -1103,23 +1138,19 @@ if ($audioFmtLabel !== '') {
       return;
     }
 
-    var controller = ('AbortController' in window) ? new AbortController() : null;
-    var timer = controller ? setTimeout(function() {
-      controller.abort();
-    }, 15000) : null;
+    var initial = <?= json_encode($albumRecommendationsInitial ?? null, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
+    var hasRendered = false;
+    var renderedKey = '';
+    function isCurrentRecommendations() {
+      return document.getElementById('albumRecommendations') === block;
+    }
 
-    fetch(url, {
-        headers: {
-          'X-Requested-With': 'XMLHttpRequest'
-        },
-        signal: controller ? controller.signal : undefined
-      })
-      .then(function(r) {
-        return r.ok ? r.json() : Promise.reject(r.status);
-      })
-      .then(function(data) {
-        if (timer) clearTimeout(timer);
-
+    function renderRecommendations(data) {
+        if (!isCurrentRecommendations() || !data || !Array.isArray(data.recommendations) || !Array.isArray(data.suggestions)) return;
+        var key = JSON.stringify([data.recommendations, data.suggestions, data.recommendations_status]);
+        if (key === renderedKey) return;
+        renderedKey = key;
+        hasRendered = true;
         var items = (data && Array.isArray(data.recommendations))
           ? data.recommendations
           : [];
@@ -1135,8 +1166,7 @@ if ($audioFmtLabel !== '') {
 
           var emptyMsg = document.createElement('div');
           emptyMsg.className = 'small text-muted fst-italic py-1';
-          // sources_unavailable: le fonti esterne non hanno risposto e il
-          // risultato non è stato salvato, la prossima apertura riprova.
+          // sources_unavailable: esito transitorio, ritentato dopo il cooldown.
           emptyMsg.textContent = (data && data.recommendations_status === 'sources_unavailable')
             ? 'Fonti dei consigli non raggiungibili in questo momento: riprova più tardi.'
             : 'Nessun suggerimento sufficientemente coerente trovato per questo album.';
@@ -1271,24 +1301,35 @@ if ($audioFmtLabel !== '') {
         loading.style.display = 'none';
         list.style.display = '';
 
-        // Warm-up non bloccante: la verifica studio-album (MusicBrainz,
-        // rate-limit lento) è stata rimandata dal server per non rallentare
-        // questo caricamento. La inneschiamo ORA, dopo che i consigli sono
-        // già a schermo, così la cache si popola e alla PROSSIMA visita gli
-        // eventuali falsi positivi vengono filtrati. Esito ignorato di
-        // proposito: è puro warm-up, non deve toccare la UI.
-        try {
+    }
+
+    if (initial && initial.payload) renderRecommendations(initial.payload);
+    if (initial && initial.fresh) return;
+
+    var controller = ('AbortController' in window) ? new AbortController() : null;
+    var timer = controller ? setTimeout(function() { controller.abort(); }, 15000) : null;
+    fetch(url, {
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        signal: controller ? controller.signal : undefined
+      })
+      .then(function(r) {
+        return r.ok ? r.json() : Promise.reject(r.status);
+      })
+      .then(function(data) {
+        if (timer) clearTimeout(timer);
+        if (!isCurrentRecommendations()) return;
+        if (!data || !Array.isArray(data.recommendations) || !Array.isArray(data.suggestions)) throw new Error('Risposta non valida');
+        renderRecommendations(data);
+        // Solo dopo un vero recupero, non quando il rendering usa la cache.
+        if (data.suggestions.length) {
           fetch('<?= BASE_URL ?>/index.php?route=albums/confirm-studio', {
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
-          }).catch(function () {});
-        } catch (e) {}
+          }).catch(function() {});
+        }
       })
       .catch(function() {
         if (timer) clearTimeout(timer);
-
-        // Suggerimento accessorio: se la rete o le fonti falliscono,
-        // non mostrare errori invasivi nella scheda.
-        block.style.display = 'none';
+        if (isCurrentRecommendations() && !hasRendered) block.style.display = 'none';
       });
   })();
 </script>

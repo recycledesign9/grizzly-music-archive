@@ -280,6 +280,9 @@ if (!function_exists('artistLedgerFormatKey')) {
     var BASE = '<?= BASE_URL ?>';
     var ARTIST_ID = <?= (int)$artist['id'] ?>;
     var NEED_META = <?= $needsArtistMeta ? 'true' : 'false' ?>;
+    var INITIAL_DISCO = <?= json_encode($artistDiscoInitial ?? ['items' => [], 'status' => 'none', 'render' => false, 'refresh' => true, 'has_mbid' => false], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
+    var hasRenderedDisco = false;
+    var renderedDiscoKey = '';
     // Identità del DOM, non solo ID artista: protegge anche da A -> B -> A.
     var pageHero = document.getElementById('artistHero');
     var pageLedger = document.getElementById('artistLedger');
@@ -640,7 +643,17 @@ if (!function_exists('artistLedgerFormatKey')) {
         return;
       }
 
+      var currentTab = section.querySelector('.grz-ledger-tab[aria-pressed="true"]');
+      var currentFilter = currentTab ? currentTab.getAttribute('data-filter') : 'all';
       var owned = Array.prototype.slice.call(body.querySelectorAll('tr.is-owned'));
+      owned.forEach(function(tr) {
+        tr.classList.remove('is-extra');
+        var cardYear = tr.getAttribute('data-year') || '—';
+        setText(tr, '.grz-ledger__year', cardYear);
+        setText(tr, '.grz-ledger__sub-year', cardYear);
+        var yearCell = tr.querySelector('.grz-ledger__year');
+        if (yearCell) yearCell.removeAttribute('title');
+      });
       var byRg = {};
       var byTitle = {};
       owned.forEach(function(tr) {
@@ -714,6 +727,12 @@ if (!function_exists('artistLedgerFormatKey')) {
         own: nOwned + extras.length,
         miss: nMissing
       });
+      if ((currentFilter === 'own' && nOwned + extras.length > 0) ||
+          (currentFilter === 'miss' && nMissing > 0)) {
+        setFilter(section, currentFilter);
+      } else {
+        setFilter(section, 'all');
+      }
       if (status) {
         var incomplete = fetchStatus === 'error' || fetchStatus === 'partial' || fetchStatus === 'pending';
         status.hidden = !incomplete;
@@ -725,6 +744,17 @@ if (!function_exists('artistLedgerFormatKey')) {
       if (source) source.hidden = false;
 
       syncPlayButtons();
+    }
+
+    function applyDisco(items, status) {
+      if (!isCurrentPage() || !Array.isArray(items)) return;
+      // Una risposta incompleta non deve far sparire le righe già visibili.
+      if (hasRenderedDisco && !items.length && INITIAL_DISCO.items.length) return;
+      var key = JSON.stringify([items, status]);
+      if (key === renderedDiscoKey) return;
+      renderLedger(items, status);
+      renderedDiscoKey = key;
+      hasRenderedDisco = true;
     }
 
     function fetchDisco() {
@@ -740,11 +770,11 @@ if (!function_exists('artistLedgerFormatKey')) {
         })
         .then(function(data) {
           if (!isCurrentPage()) return;
-          if (data && data.ok) renderLedger(data.items, data.status);
-          else renderLedger([], 'error');
+          if (data && data.ok) applyDisco(data.items, data.status);
+          else if (!hasRenderedDisco) applyDisco([], 'error');
         })
         .catch(function() {
-          renderLedger([], 'error');
+          if (!hasRenderedDisco) applyDisco([], 'error');
         });
     }
 
@@ -837,13 +867,15 @@ if (!function_exists('artistLedgerFormatKey')) {
       setupPlayButtons();
       setupClamp();
 
-      // Prima i metadati quando dovuti, poi la discografia: l'MBID
-      // potrebbe essere appena stato salvato. Nessuna chiamata meta
-      // quando entrambe le cache sono ancora valide.
-      if (NEED_META) {
+      // Sempre prima i dati locali. Con cache valida nessuna richiesta.
+      if (INITIAL_DISCO.render) applyDisco(INITIAL_DISCO.items, INITIAL_DISCO.status);
+      // Solo un artista senza MBID deve attendere la risoluzione identità.
+      if (NEED_META && INITIAL_DISCO.refresh && !INITIAL_DISCO.has_mbid) {
         fetchMeta(fetchDisco);
       } else {
-        fetchDisco();
+        if (NEED_META) fetchMeta();
+        if (INITIAL_DISCO.refresh && INITIAL_DISCO.has_mbid) fetchDisco();
+        else if (INITIAL_DISCO.refresh && !INITIAL_DISCO.render) applyDisco([], 'pending');
       }
     }
 

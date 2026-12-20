@@ -282,6 +282,24 @@ class AlbumController
     $stmtPl = $db->query("SELECT id, name FROM playlists ORDER BY name ASC");
     $userPlaylists = $stmtPl->fetchAll(PDO::FETCH_ASSOC);
 
+    // Cache-first: dati già raccolti inclusi nel primo HTML. Nessuna API.
+    $albumDescriptionInitial = [];
+    $albumRecommendationsInitial = null;
+    try {
+      foreach (['it', 'en'] as $lang) {
+        $key = $this->wikiDescriptionKey((string)$album['artist_name'], (string)$album['title'], (string)($album['mbid'] ?? ''), $lang);
+        $albumDescriptionInitial[$lang] = $this->getWikiCacheEntry($key);
+      }
+      // Evita la query di firma dell'archivio se non esiste alcun payload.
+      $recKey = 'recs:v3:' . (int)$id;
+      if (is_file($this->recCacheFile($recKey))) {
+        $albumRecommendationsInitial = $this->getRecCacheEntry($recKey, $this->recommendationContextSignature((int)$id));
+      }
+    } catch (Throwable $e) {
+      // Una cache accessoria non deve impedire di aprire il disco.
+      error_log('Grizzly album initial cache: ' . $e->getMessage());
+    }
+
     require BASE_PATH . '/views/albums/detail.php';
   }
 
@@ -1218,9 +1236,7 @@ class AlbumController
 
       // La chiave cache privilegia l'MBID: è stabile anche se l'utente
       // corregge maiuscole/accenti nel titolo o nel nome artista.
-      $cacheKey = $mbid !== ''
-        ? 'mbid:' . strtolower($mbid) . '|' . $lang
-        : strtolower($artist) . '|' . strtolower($album) . '|' . $lang;
+      $cacheKey = $this->wikiDescriptionKey($artist, $album, $mbid, $lang);
 
       $debug    = isset($_GET['debug']) && $_GET['debug'] === '1';
       // force=1: bypassa SOLO la lettura della cache (forza la ricerca)
@@ -1229,12 +1245,10 @@ class AlbumController
       // svuotare tutta la cache.
       $force    = isset($_GET['force']) && $_GET['force'] === '1';
 
-      if (!$debug && !$force) {
-        $cached = $this->getWikiCache($cacheKey);
-        if ($cached !== null) {
-          echo json_encode($cached);
-          exit;
-        }
+      $previous = !$debug ? $this->getWikiCacheEntry($cacheKey) : null;
+      if (!$debug && !$force && $previous !== null && $previous['fresh']) {
+        echo json_encode($previous['payload']);
+        exit;
       }
 
       $result = null;
@@ -1343,11 +1357,14 @@ class AlbumController
           // riparte dopo pochi giorni.
           $this->setWikiCache($cacheKey, $result, 60 * 60 * 24 * 3);
         } else {
-          // Esito vuoto con ricerca incompleta o blackout di rete: non
-          // cachare. Il client mostra il messaggio di problema di rete
-          // con il pulsante di aggiornamento.
+          // Errore transitorio: conserva l'ultima descrizione utile e
+          // ritenta dopo un cooldown breve, invece di rifare I/O ad ogni visita.
+          if ($previous !== null && !empty($previous['payload']['description'])) {
+            $result = $previous['payload'];
+          }
           $result['transient'] = true;
           $result['http_failures'] = $this->wikiHttpFailures;
+          $this->setWikiCache($cacheKey, $result, 900);
         }
       }
 
@@ -1379,7 +1396,18 @@ class AlbumController
     return $this->wikiCacheDir() . '/' . sha1($key) . '.json';
   }
 
-  private function getWikiCache(string $key): ?array
+  private function wikiDescriptionKey(string $artist, string $album, string $mbid, string $lang): string
+  {
+    $mbid = trim($mbid);
+    if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $mbid)) {
+      return 'mbid:' . strtolower($mbid) . '|' . $lang;
+    }
+    return strtolower(trim($artist)) . '|' . strtolower(trim($album)) . '|' . $lang;
+  }
+
+  // La lettura non elimina i dati scaduti. La view può presentarli
+  // immediatamente mentre l'endpoint li rivalida in background.
+  private function getWikiCacheEntry(string $key): ?array
   {
     $file = $this->wikiCacheFile($key);
     if (!is_file($file)) {
@@ -1393,11 +1421,20 @@ class AlbumController
       return null;
     }
 
-    if (time() > $data['_expires']) {
-      return null; // scaduta
+    if (!is_array($data['_payload'])) {
+      return null;
     }
+    return [
+      'fresh' => time() <= (int)$data['_expires'],
+      'payload' => $data['_payload'],
+    ];
+  }
 
-    return $data['_payload'];
+  private function getWikiCache(string $key): ?array
+  {
+    // Mantiene la policy originale per le cache interne (es. sitelink).
+    $entry = $this->getWikiCacheEntry($key);
+    return $entry !== null && $entry['fresh'] ? $entry['payload'] : null;
   }
 
   private function setWikiCache(string $key, array $payload, int $ttlSeconds): void
@@ -2649,12 +2686,10 @@ class AlbumController
       $recContextSignature = $this->recommendationContextSignature((int)$album['id']);
       $recCacheKey = 'recs:v3:' . (int)$id;
 
-      if (!$debugMode) {
-        $cachedRecs = $this->getRecCache($recCacheKey, $recContextSignature);
-        if (is_array($cachedRecs)) {
-          echo json_encode($cachedRecs, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-          exit;
-        }
+      $previousRecs = !$debugMode ? $this->getRecCacheEntry($recCacheKey, $recContextSignature) : null;
+      if ($previousRecs !== null && $previousRecs['fresh']) {
+        echo json_encode($previousRecs['payload'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
       }
 
       require_once BASE_PATH . '/app/services/AlbumRecommendationService.php';
@@ -2800,20 +2835,29 @@ class AlbumController
         return $key !== 'debug' || $value !== null;
       }, ARRAY_FILTER_USE_BOTH);
 
-      // In cache per 30 giorni solo un risultato completo e non vuoto. Un
-      // risultato parziale si mostra ma non si conserva: durante una
-      // sospensione di ListenBrainz le aperture successive restano veloci
-      // grazie alle cache del service (simili, album, sospensione), e al
-      // termine della sospensione la scoperta viene ritentata davvero.
-      if (!$debugMode && $complete && (!empty($payload) || !empty($suggestions))) {
-        $toCache = $responsePayload;
-        unset($toCache['debug']);
-        $this->setRecCache(
-          $recCacheKey,
-          $toCache,
-          60 * 60 * 24 * 30,
-          $recContextSignature
-        );
+      if (!$debugMode) {
+        // Un refresh incompleto non deve peggiorare quello già mostrato.
+        // Mantiene l'ultima risposta coerente con la firma dell'archivio.
+        if (!$complete && $previousRecs !== null) {
+          $old = $previousRecs['payload'];
+          $oldCount = count($old['recommendations']) + count($old['suggestions']);
+          $newCount = count($payload) + count($suggestions);
+          if ($oldCount > 0 && (!empty($old['complete']) || $oldCount > $newCount)) {
+            $responsePayload = $old;
+            $responsePayload['complete'] = false;
+          }
+        }
+        // Non congelare suggerimenti ancora in attesa di conferma studio.
+        $studio = $service->inspectCachedStudioSuggestions($responsePayload['suggestions']);
+        $responsePayload['suggestions'] = $studio['items'];
+        $hasResults = !empty($responsePayload['recommendations']) || !empty($responsePayload['suggestions']);
+        if (!$hasResults) {
+          $responsePayload['recommendations_status'] = !empty($responsePayload['complete'])
+            ? 'no_coherent_results' : 'sources_unavailable';
+        }
+        $ttl = empty($responsePayload['complete']) || $studio['pending'] ? 900
+          : ($hasResults ? 30 * 86400 : 3 * 3600);
+        $this->setRecCache($recCacheKey, $responsePayload, $ttl, $recContextSignature);
       }
 
       echo json_encode($responsePayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -2904,50 +2948,51 @@ class AlbumController
     return sha1($encoded !== false ? $encoded : serialize($context));
   }
 
-  private function getRecCache(string $key, string $contextSignature): ?array
+  private function getRecCacheEntry(string $key, string $contextSignature): ?array
   {
     $file = $this->recCacheFile($key);
     if (!is_file($file)) {
       return null;
     }
-
     $raw = @file_get_contents($file);
     $data = $raw ? json_decode($raw, true) : null;
-
-    if (!is_array($data) || !isset($data['_expires'], $data['_payload'])) {
-      @unlink($file);
+    if (!is_array($data) || !isset($data['_expires'], $data['_payload'], $data['_context_signature'])) {
       return null;
     }
-
-    if (time() > (int)$data['_expires']) {
-      @unlink($file);
+    // Non riutilizzare ID o classificazioni di un archivio non più coerente.
+    // La firma originale resta invariata; il file obsoleto non viene cancellato.
+    if (!hash_equals((string)$data['_context_signature'], $contextSignature)) {
       return null;
     }
-
-    // Cache legacy o cache costruita con un archivio diverso:
-    // non può essere usata perché potrebbe contenere ID locali obsoleti
-    // oppure classificare come "esterno" un disco nel frattempo aggiunto.
-    $cachedSignature = isset($data['_context_signature'])
-      ? (string)$data['_context_signature']
-      : '';
-
-    if ($cachedSignature === ''
-        || !hash_equals($cachedSignature, $contextSignature)) {
-      @unlink($file);
+    $payload = $data['_payload'];
+    if (!is_array($payload) || !isset($payload['recommendations'], $payload['suggestions'])
+        || !is_array($payload['recommendations']) || !is_array($payload['suggestions'])
+        || !array_key_exists('complete', $payload)) {
       return null;
     }
-
-    // Solo risultati completi: la scrittura salva soltanto quelli, e la
-    // lettura scarta qualunque payload non completo (per esempio quelli
-    // salvati per un'ora da una versione intermedia del 22/11/2026). Tutte
-    // le versioni con la chiave recs:v3 scrivono il campo "complete".
-    $payload = is_array($data['_payload']) ? $data['_payload'] : null;
-    if ($payload === null || empty($payload['complete'])) {
-      @unlink($file);
-      return null;
+    $fresh = time() <= (int)$data['_expires'];
+    // Anche eventuali parziali legacy rispettano il cooldown breve.
+    if (empty($payload['complete']) && time() > (int)@filemtime($file) + 900) {
+      $fresh = false;
     }
-
-    return $payload;
+    if (!empty($payload['suggestions'])) {
+      require_once BASE_PATH . '/app/services/AlbumRecommendationService.php';
+      $service = new AlbumRecommendationService();
+      // Verifica esclusivamente la cache locale delle conferme già eseguite.
+      $studio = $service->inspectCachedStudioSuggestions($payload['suggestions']);
+      if (count($studio['items']) !== count($payload['suggestions'])) {
+        $payload['suggestions'] = $studio['items'];
+        $fresh = false;
+      }
+      if ($studio['pending'] && time() > (int)@filemtime($file) + 900) {
+        $fresh = false;
+      }
+    }
+    if (empty($payload['recommendations']) && empty($payload['suggestions'])) {
+      $payload['recommendations_status'] = !empty($payload['complete'])
+        ? 'no_coherent_results' : 'sources_unavailable';
+    }
+    return ['fresh' => $fresh, 'payload' => $payload];
   }
 
   private function setRecCache(

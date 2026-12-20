@@ -69,6 +69,30 @@ class ArtistController
     $needsArtistMeta = $this->artistModel->needsBioRefetch($artist, ArtistMetadataService::BIO_LOGIC_VERSION)
       || $this->artistModel->needsImageRefetch($artist, ArtistMetadataService::IMAGE_LOGIC_VERSION);
 
+    // Il render iniziale legge soltanto dati locali, senza interrogare provider.
+    $artistDiscoInitial = [
+      'items' => [], 'status' => 'none', 'render' => false,
+      'refresh' => true, 'has_mbid' => !empty($artist['mb_artist_id']),
+    ];
+    try {
+      $cachedDiscography = $this->artistModel->getDiscography($id);
+      $needsArtistDisco = $this->artistModel->needsDiscographyRefetch(
+        $artist, ArtistMetadataService::DISCOGRAPHY_LOGIC_VERSION
+      );
+      $artistDiscoInitial = [
+        'items' => $this->mapDiscographyCovers($cachedDiscography),
+        'status' => $artist['disco_status'] ?? 'none',
+        // Una versione superata può contenere album esclusi da un fix.
+        'render' => (!$needsArtistDisco || (!empty($cachedDiscography)
+          && (int)($artist['disco_fetch_version'] ?? 0) >= ArtistMetadataService::DISCOGRAPHY_LOGIC_VERSION)),
+        'refresh' => $needsArtistDisco,
+        'has_mbid' => !empty($artist['mb_artist_id']),
+      ];
+    } catch (Throwable $e) {
+      // La pagina e gli album posseduti restano consultabili.
+      error_log('Grizzly artist initial cache: ' . $e->getMessage());
+    }
+
     require BASE_PATH . '/views/artists/profile.php';
   }
 
